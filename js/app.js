@@ -833,7 +833,10 @@ async function renderHoroscopes() {
     body = `
       ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-hpick="${p.birthDate}">${esc(p.name)}</button>`).join('')}</div>` : ''}
       <div class="card">
-        <div class="bold" style="font-size:14px;margin-bottom:6px">დაბადების თარიღი</div>
+        <div class="row-between" style="margin-bottom:8px">
+          <span class="bold" style="font-size:14px">დაბადების თარიღი</span>
+          <button class="chip active" id="btn-h-save-prof" style="padding:4px 9px">+ შენახვა</button>
+        </div>
         <div class="input-row">
           <input class="field" id="h-d1" type="number" value="${state.birth1.d}" />
           <input class="field" id="h-m1" type="number" value="${state.birth1.m}" />
@@ -987,6 +990,9 @@ async function renderHoroscopes() {
   contentEl.querySelectorAll('[data-lm]').forEach((b) => { b.onclick = () => { state.loveSubMode = b.dataset.lm; render(); }; });
   contentEl.querySelectorAll('[data-lcard]').forEach((el) => { el.onclick = () => window.__openLoveCard?.(+el.dataset.lcard); });
 
+  const hSaveBtn = document.getElementById('btn-h-save-prof');
+  if (hSaveBtn) hSaveBtn.onclick = () => openSaveProfileModal(state.birth1);
+
   const hd = document.getElementById('h-d1');
   if (hd) {
     const hm = document.getElementById('h-m1'), hy = document.getElementById('h-y1');
@@ -1052,12 +1058,16 @@ async function renderOracles() {
         ${sHex && sHex.number !== pHex?.number ? `<div class="card"><div class="gold-dim bold" style="font-size:12px">გარდამავალი ჰექსაგრამა</div><div class="gold bold" style="font-size:17px;margin:2px 0 8px">№ ${sHex.number} — ${esc(sHex.title)}</div><div class="prose">${esc(sHex.prediction)}</div></div>` : ''}
       `;
     } else if (state.ichingSubTab === 'library') {
-      const q = state.ichingSearch.trim().toLowerCase();
-      const filt = q ? hexes.filter((h) => h.title.toLowerCase().includes(q) || String(h.number) === q) : hexes;
+      const renderIcLib = (qStr) => {
+        const q = qStr.trim().toLowerCase();
+        const filt = q ? hexes.filter((h) => h.title.toLowerCase().includes(q) || String(h.number) === q) : hexes;
+        return filt.map((h) => `<div class="card clickable" data-hexnum="${h.number}"><div class="bold" style="font-size:14.5px">№ ${h.number} — ${esc(h.title)}</div><div class="muted" style="font-size:12px;margin-top:2px">${esc(h.meaning.slice(0, 80))}…</div></div>`).join('');
+      };
       subBody = `
         <input class="field" id="ic-search" value="${esc(state.ichingSearch)}" placeholder="ძიება ნომრით ან სახელით..." style="margin-bottom:10px" />
-        ${filt.map((h) => `<div class="card clickable" data-hexnum="${h.number}"><div class="bold" style="font-size:14.5px">№ ${h.number} — ${esc(h.title)}</div><div class="muted" style="font-size:12px;margin-top:2px">${esc(h.meaning.slice(0, 80))}…</div></div>`).join('')}
+        <div id="ic-lib-list">${renderIcLib(state.ichingSearch)}</div>
       `;
+      window.__renderIcLib = renderIcLib;
     } else {
       const hist = Storage.getIChingHistory();
       subBody = hist.length === 0 ? '<div class="card"><span class="muted">ჯერ გაშლილი კითხვები არ არის</span></div>' : hist.map((r) => {
@@ -1167,15 +1177,25 @@ async function renderOracles() {
   if (ifast) ifast.onclick = () => { while (state.ichingTosses.length < 6) state.ichingTosses.push(window.__icToss()); render(); };
   const ires = document.getElementById('ic-reset');
   if (ires) ires.onclick = () => { state.ichingTosses = []; state.ichingSaved = false; render(); };
+  const bindHexClicks = (root) => {
+    root.querySelectorAll('[data-hexnum]').forEach((el) => {
+      el.onclick = () => {
+        const h = window.__icByNum[+el.dataset.hexnum];
+        openModal(`<div class="gold bold" style="font-size:17px">№ ${h.number} — ${esc(h.title)}</div>${hexVisualHtml(h.lines)}<div class="muted" style="font-size:13px;margin-bottom:8px">${esc(h.meaning)}</div><div class="divider"></div><div class="prose">${esc(h.prediction)}</div><button class="btn-primary" style="margin-top:14px" id="m-close">დახურვა</button>`);
+        document.getElementById('m-close').onclick = closeModal;
+      };
+    });
+  };
+  bindHexClicks(contentEl);
   const isearch = document.getElementById('ic-search');
-  if (isearch) isearch.oninput = () => { state.ichingSearch = isearch.value; render(); };
-  contentEl.querySelectorAll('[data-hexnum]').forEach((el) => {
-    el.onclick = () => {
-      const h = window.__icByNum[+el.dataset.hexnum];
-      openModal(`<div class="gold bold" style="font-size:17px">№ ${h.number} — ${esc(h.title)}</div>${hexVisualHtml(h.lines)}<div class="muted" style="font-size:13px;margin-bottom:8px">${esc(h.meaning)}</div><div class="divider"></div><div class="prose">${esc(h.prediction)}</div><button class="btn-primary" style="margin-top:14px" id="m-close">დახურვა</button>`);
-      document.getElementById('m-close').onclick = closeModal;
-    };
-  });
+  if (isearch) isearch.oninput = () => {
+    state.ichingSearch = isearch.value;
+    const listEl = document.getElementById('ic-lib-list');
+    if (listEl && window.__renderIcLib) {
+      listEl.innerHTML = window.__renderIcLib(state.ichingSearch);
+      bindHexClicks(listEl);
+    }
+  };
   contentEl.querySelectorAll('[data-openrec]').forEach((el) => {
     el.onclick = () => {
       const r = Storage.getIChingHistory().find((x) => x.id === el.dataset.openrec);
@@ -1212,17 +1232,10 @@ async function renderDreams() {
 
   let body = '';
   if (state.dreamsTab === 'dict') {
-    const q = state.dreamSearch.trim().toLowerCase();
-    const filt = symbols.filter((s) => (state.dreamCat === 'ყველა' || s.category === state.dreamCat) && (!q || s.word.toLowerCase().includes(q) || s.keywords.toLowerCase().includes(q)));
-    body = `
-      <div class="card card-elev">
-        <div class="gold bold" style="font-size:14.5px">დღევანდელი სიზმრების მნიშვნელობა</div>
-        ${ldDream ? `<div class="bold" style="font-size:13.5px;margin-top:6px">☽ მთვარის ${formatLunarDayOrdinal(ld)} — ${esc(ldDream.verdict)}</div><div class="muted" style="font-size:12.5px">${esc(ldDream.text)}</div>` : ''}
-        ${wkDream ? `<div class="bold" style="font-size:13px;margin-top:8px">✦ ${esc(wkDream.nameKa)} (${esc(wkDream.planetKa)})</div><div class="muted" style="font-size:12.5px">${esc(wkDream.text)}</div>` : ''}
-      </div>
-      <input class="field" id="dr-search" value="${esc(state.dreamSearch)}" placeholder="ძიება სიმბოლოთი (წყალი, ფრენა, გველი...)" style="margin-bottom:10px" />
-      <div class="chips">${cats.map((c) => `<button class="chip ${state.dreamCat === c ? 'active' : ''}" data-dcat="${c}">${c}</button>`).join('')}</div>
-      ${filt.map((s) => {
+    const renderDreamList = (qStr) => {
+      const q = qStr.trim().toLowerCase();
+      const filt = symbols.filter((s) => (state.dreamCat === 'ყველა' || s.category === state.dreamCat) && (!q || s.word.toLowerCase().includes(q) || s.keywords.toLowerCase().includes(q)));
+      return filt.map((s) => {
         const exp = state.expandedDream === s.word;
         return `<div class="card clickable" data-dword="${esc(s.word)}">
           <div class="row-between">
@@ -1231,7 +1244,18 @@ async function renderDreams() {
           </div>
           ${exp ? `<div class="divider"></div><div class="prose">${esc(s.text)}</div>` : ''}
         </div>`;
-      }).join('')}
+      }).join('');
+    };
+    window.__renderDreamList = renderDreamList;
+    body = `
+      <div class="card card-elev">
+        <div class="gold bold" style="font-size:14.5px">დღევანდელი სიზმრების მნიშვნელობა</div>
+        ${ldDream ? `<div class="bold" style="font-size:13.5px;margin-top:6px">☽ მთვარის ${formatLunarDayOrdinal(ld)} — ${esc(ldDream.verdict)}</div><div class="muted" style="font-size:12.5px">${esc(ldDream.text)}</div>` : ''}
+        ${wkDream ? `<div class="bold" style="font-size:13px;margin-top:8px">✦ ${esc(wkDream.nameKa)} (${esc(wkDream.planetKa)})</div><div class="muted" style="font-size:12.5px">${esc(wkDream.text)}</div>` : ''}
+      </div>
+      <input class="field" id="dr-search" value="${esc(state.dreamSearch)}" placeholder="ძიება სიმბოლოთი (წყალი, ფრენა, გველი...)" style="margin-bottom:10px" />
+      <div class="chips">${cats.map((c) => `<button class="chip ${state.dreamCat === c ? 'active' : ''}" data-dcat="${c}">${c}</button>`).join('')}</div>
+      <div id="dr-dict-list">${renderDreamList(state.dreamSearch)}</div>
     `;
   } else {
     const entries = Storage.getDreams();
@@ -1261,13 +1285,25 @@ async function renderDreams() {
     ${body}
   `;
 
+  const bindDreamClicks = (root) => {
+    root.querySelectorAll('[data-dword]').forEach((el) => {
+      el.onclick = () => { state.expandedDream = state.expandedDream === el.dataset.dword ? null : el.dataset.dword; render(); };
+    });
+  };
   contentEl.querySelectorAll('[data-drt]').forEach((b) => { b.onclick = () => { state.dreamsTab = b.dataset.drt; render(); }; });
   contentEl.querySelectorAll('[data-dcat]').forEach((b) => { b.onclick = () => { state.dreamCat = b.dataset.dcat; render(); }; });
-  contentEl.querySelectorAll('[data-dword]').forEach((el) => { el.onclick = () => { state.expandedDream = state.expandedDream === el.dataset.dword ? null : el.dataset.dword; render(); }; });
+  bindDreamClicks(contentEl);
   contentEl.querySelectorAll('[data-deldr]').forEach((b) => { b.onclick = () => { Storage.deleteDream(b.dataset.deldr); render(); }; });
 
   const ds = document.getElementById('dr-search');
-  if (ds) ds.oninput = () => { state.dreamSearch = ds.value; render(); };
+  if (ds) ds.oninput = () => {
+    state.dreamSearch = ds.value;
+    const listEl = document.getElementById('dr-dict-list');
+    if (listEl && window.__renderDreamList) {
+      listEl.innerHTML = window.__renderDreamList(state.dreamSearch);
+      bindDreamClicks(listEl);
+    }
+  };
   const addDr = document.getElementById('btn-add-dream');
   if (addDr) addDr.onclick = () => {
     openModal(`
