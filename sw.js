@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtvaris-kalendari-v2-5';
+const CACHE_NAME = 'mtvaris-kalendari-v2-6';
 const CORE_ASSETS = [
   './',
   './index.html',

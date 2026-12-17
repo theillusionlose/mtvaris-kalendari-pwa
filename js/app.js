@@ -634,11 +634,11 @@ async function renderNumerology() {
       </div>
 
       <div class="card">
-        <div class="gold bold" style="font-size:15.5px">ბედისა და ნებისყოფის გრაფიკი</div>
-        <div class="muted" style="font-size:11.5px;margin-top:2px">ბედის კოდი: ${dw.destinyCode} • ნებისყოფის კოდი: ${dw.willCode}</div>
+        <div class="gold bold" style="font-size:15.5px">ბედისწერისა და ნების გრაფიკი</div>
+        <div class="muted" style="font-size:11.5px;margin-top:2px">ბედისწერის კოდი: ${dw.destinyCode} • ნების კოდი: ${dw.willCode}</div>
         <div class="row" style="flex-wrap:wrap;gap:12px;margin-top:8px;font-size:11.5px">
-          <span class="row" style="gap:5px"><span class="dot" style="background:var(--coral)"></span>ბედი</span>
-          <span class="row" style="gap:5px"><span class="dot" style="background:var(--blue)"></span>ნებისყოფა</span>
+          <span class="row" style="gap:5px"><span class="dot" style="background:var(--coral)"></span>ბედისწერა</span>
+          <span class="row" style="gap:5px"><span class="dot" style="background:var(--blue)"></span>ნება</span>
           ${!dw.allCoincide && dw.importantDates.length ? '<span class="row" style="gap:5px"><span class="dot" style="background:var(--green)"></span>მნიშვნელოვანი თარიღები</span>' : ''}
           ${dw.currentAgeYears !== null ? `<span class="row" style="gap:5px"><span class="dot" style="background:var(--gold)"></span>ახლა (${Math.floor(dw.currentAgeYears)} წ.)</span>` : ''}
         </div>

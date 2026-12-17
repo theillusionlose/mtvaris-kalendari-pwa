@@ -689,15 +689,15 @@ export function calcDestinyWillGraph(y, m, d, nowObj) {
 
   let currentSummaryKa = '';
   if (allCoincide) {
-    currentSummaryKa = 'დაბადების თარიღში ნული არ ფიგურირებს — ბედისა და ნებისყოფის ხაზები მთელი ცხოვრების განმავლობაში ერთმანეთს ემთხვევა.';
+    currentSummaryKa = 'დაბადების თარიღში ნული არ ფიგურირებს — ბედისწერისა და ნების ხაზები მთელი ცხოვრების განმავლობაში ერთმანეთს ემთხვევა.';
   } else if (currentAgeYears === null) {
     currentSummaryKa = 'მიმდინარე პერიოდი: აირჩიე თარიღი 0–96 წლის დიაპაზონში მიმდინარე ეტაპის სანახავად.';
   } else if (Math.abs(currentDestiny - currentWill) < 0.35) {
-    currentSummaryKa = `ახლა (${Math.floor(currentAgeYears)} წ.) ბედი და ნებისყოფა თანხვედრაშია — გარდამტეხი, მნიშვნელოვანი ეტაპია.`;
+    currentSummaryKa = `ახლა (${Math.floor(currentAgeYears)} წ.) ბედისწერა და ნება თანხვედრაშია — გარდამტეხი, მნიშვნელოვანი ეტაპია.`;
   } else if (currentWill > currentDestiny) {
-    currentSummaryKa = `ახლა (${Math.floor(currentAgeYears)} წ.) ნებისყოფის ხაზი სჭარბობს (${currentWill.toFixed(1)} vs ${currentDestiny.toFixed(1)}) — წარმატება პირად ინიციატივასა და აქტიურ მოქმედებაზეა დამოკიდებული.`;
+    currentSummaryKa = `ახლა (${Math.floor(currentAgeYears)} წ.) ნების ხაზი სჭარბობს (${currentWill.toFixed(1)} vs ${currentDestiny.toFixed(1)}) — წარმატება პირად ინიციატივასა და აქტიურ მოქმედებაზეა დამოკიდებული.`;
   } else {
-    currentSummaryKa = `ახლა (${Math.floor(currentAgeYears)} წ.) ბედის ხაზი სჭარბობს (${currentDestiny.toFixed(1)} vs ${currentWill.toFixed(1)}) — გარე გარემოებები და ცხოვრებისეული ნაკადი უფრო ძლიერად მოქმედებს.`;
+    currentSummaryKa = `ახლა (${Math.floor(currentAgeYears)} წ.) ბედისწერის ხაზი სჭარბობს (${currentDestiny.toFixed(1)} vs ${currentWill.toFixed(1)}) — გარე გარემოებები და ცხოვრებისეული ნაკადი უფრო ძლიერად მოქმედებს.`;
   }
 
   return {
