@@ -29,6 +29,18 @@ export function getCityOffsetHours(city) {
   }
 }
 
+export function getCityOffsetHoursAt(city, year, month, day) {
+  try {
+    const refY = Math.max(1970, Math.min(2037, year));
+    const dt = new Date(Date.UTC(refY, month - 1, Math.min(day, 28), 12, 0));
+    const utc = new Date(dt.toLocaleString('en-US', { timeZone: 'UTC' }));
+    const loc = new Date(dt.toLocaleString('en-US', { timeZone: city.zoneId }));
+    return Math.round((loc - utc) / 60000) / 60;
+  } catch {
+    return getCityOffsetHours(city);
+  }
+}
+
 export function cityDisplayTitle(city) {
   const h = Math.round(getCityOffsetHours(city));
   return `${city.nameKa} (UTC${h >= 0 ? '+' : ''}${h})`;

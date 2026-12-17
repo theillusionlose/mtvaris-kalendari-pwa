@@ -1,4 +1,4 @@
-import { getCityOffsetHours } from './storage.js';
+import { getCityOffsetHoursAt } from './storage.js';
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
@@ -175,9 +175,9 @@ export function computeLunarMonth(year, month, city) {
   const key = `${city.id}-${year}-${month}`;
   if (monthCache.has(key)) return monthCache.get(key);
 
-  const tz = getCityOffsetHours(city);
+  const tzFirst = getCityOffsetHoursAt(city, year, month, 1);
   const nDays = daysInMonth(year, month);
-  const jdMonthStart = julianDay(year, month, 1, -tz);
+  const jdMonthStart = julianDay(year, month, 1, -tzFirst);
   const jdStart = jdMonthStart - 34;
   const jdEnd = jdMonthStart + nDays + 2;
 
@@ -224,7 +224,7 @@ export function computeLunarMonth(year, month, city) {
 
   const result = [];
   for (let d = 1; d <= nDays; d++) {
-    const jd0 = jdMonthStart + (d - 1);
+    const jd0 = julianDay(year, month, d, -getCityOffsetHoursAt(city, year, month, d));
     const jd1 = jd0 + 1;
     let startLunarDay = 1;
     for (const ev of events) {
@@ -330,7 +330,7 @@ export const CHALDEAN_PLANETS = [
 const RULER_BY_ISO_DOW = { 7: 'sun', 1: 'moon', 2: 'mars', 3: 'mercury', 4: 'jupiter', 5: 'venus', 6: 'saturn' };
 
 function sunriseSunsetMin(y, m, d, city) {
-  const tz = getCityOffsetHours(city);
+  const tz = getCityOffsetHoursAt(city, y, m, d);
   const jdNoon = julianDay(y, m, d, 12);
   const t = (jdNoon - 2451545.0) / 36525.0;
   const l0 = norm360(280.46646 + t * (36000.76983 + t * 0.0003032));
@@ -451,7 +451,7 @@ const astroDayCache = new Map();
 export function computeAstroEvents(y, m, d, city) {
   const key = `${city.id}-${y}-${m}-${d}`;
   if (astroDayCache.has(key)) return astroDayCache.get(key);
-  const tz = getCityOffsetHours(city);
+  const tz = getCityOffsetHoursAt(city, y, m, d);
   const jd0 = julianDay(y, m, d, -tz), jd1 = jd0 + 1, jdNoon = jd0 + 0.5;
 
   const retrogradePlanets = [];
