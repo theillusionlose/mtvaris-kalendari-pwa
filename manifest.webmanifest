@@ -1,0 +1,26 @@
+{
+  "name": "მთვარის კალენდარი",
+  "short_name": "მთვარე",
+  "description": "მთვარის კალენდარი (1801–2046), პლანეტარული საათები, ნუმეროლოგია, 5-ერთში ჰოროსკოპი, ბედის ბარათები, ორაკულები და სიზმრები",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090E1C",
+  "theme_color": "#090E1C",
+  "lang": "ka",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

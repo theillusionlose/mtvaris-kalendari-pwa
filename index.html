@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#090E1C" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="მთვარე" />
+  <link rel="apple-touch-icon" href="icons/icon-180.png" />
+  <link rel="icon" type="image/png" href="icons/icon-192.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <title>მთვარის კალენდარი</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <main id="content" class="content"></main>
+    <nav class="bottom-nav" id="bottom-nav" aria-label="მთავარი მენიუ">
+      <button class="nav-item active" data-tab="calendar">
+        <span class="nav-icon">📅</span>
+        <span class="nav-label">კალენდარი</span>
+      </button>
+      <button class="nav-item" data-tab="numerology">
+        <span class="nav-icon">⊞</span>
+        <span class="nav-label">რიცხვები</span>
+      </button>
+      <button class="nav-item" data-tab="horoscopes">
+        <span class="nav-icon">✦</span>
+        <span class="nav-label">ჰოროსკოპი</span>
+      </button>
+      <button class="nav-item" data-tab="oracles">
+        <span class="nav-icon">☯</span>
+        <span class="nav-label">ორაკული</span>
+      </button>
+      <button class="nav-item" data-tab="dreams">
+        <span class="nav-icon">☽</span>
+        <span class="nav-label">სიზმრები</span>
+      </button>
+    </nav>
+  </div>
+
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div id="modal-box" class="modal-box"></div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,769 @@
+import { getCityOffsetHours } from './storage.js';
+
+const DEG = Math.PI / 180;
+const RAD = 180 / Math.PI;
+const norm360 = (x) => ((x % 360) + 360) % 360;
+
+export const MONTHS_KA = [
+  'იანვარი', 'თებერვალი', 'მარტი', 'აპრილი',
+  'მაისი', 'ივნისი', 'ივლისი', 'აგვისტო',
+  'სექტემბერი', 'ოქტომბერი', 'ნოემბერი', 'დეკემბერი'
+];
+
+export const ZODIAC_KA = [
+  'ვერძი', 'კურო', 'ტყუპები', 'კირჩხიბი',
+  'ლომი', 'ქალწული', 'სასწორი', 'მორიელი',
+  'მშვილდოსანი', 'თხის რქა', 'მერწყული', 'თევზები'
+];
+
+export const ZODIAC_SYMBOLS = ['♈', '♉', '♊', '♋', '♌', '♍', '♎', '♏', '♐', '♑', '♒', '♓'];
+
+export function weekdayKaFromDate(y, m, d) {
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun..6=Sat
+  return ['კვირა', 'ორშაბათი', 'სამშაბათი', 'ოთხშაბათი', 'ხუთშაბათი', 'პარასკევი', 'შაბათი'][dow];
+}
+
+export function isoDayOfWeek(y, m, d) {
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return dow === 0 ? 7 : dow; // 1=Mon..7=Sun
+}
+
+export function daysInMonth(y, m) {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+export function formatLunarDayOrdinal(day) {
+  if (day === 1) return '1-ლი დღე';
+  if (day >= 2 && day <= 20) return `მე-${day} დღე`;
+  return `${day}-ე დღე`;
+}
+
+export function formatLunarDayShort(day) {
+  if (day === 1) return '1-ლი';
+  if (day >= 2 && day <= 20) return `მე-${day}`;
+  return `${day}-ე`;
+}
+
+export function fmtTime(min) {
+  if (min >= 1440) return '23:59';
+  const c = ((min % 1440) + 1440) % 1440;
+  return `${String(Math.floor(c / 60)).padStart(2, '0')}:${String(c % 60).padStart(2, '0')}`;
+}
+
+export function pad2(n) { return String(n).padStart(2, '0'); }
+
+// ==================== LUNAR ENGINE (Jean Meeus ELP-2000) ====================
+function julianDay(year, month, day, hourUtc = 0) {
+  let y = year, m = month;
+  if (m <= 2) { y -= 1; m += 12; }
+  const a = Math.floor(y / 100);
+  const b = 2 - a + Math.floor(a / 4);
+  return Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + day + hourUtc / 24.0 + b - 1524.5;
+}
+
+function sunLongitude(jd) {
+  const t = (jd - 2451545.0) / 36525.0;
+  const l0 = norm360(280.46646 + 36000.76983 * t + 0.0003032 * t * t);
+  const m = norm360(357.52911 + 35999.05029 * t - 0.0001537 * t * t);
+  const mr = m * DEG;
+  const c = (1.914602 - 0.004817 * t - 0.000014 * t * t) * Math.sin(mr) +
+    (0.019993 - 0.000101 * t) * Math.sin(2 * mr) +
+    0.000289 * Math.sin(3 * mr);
+  const omega = (125.04 - 1934.136 * t) * DEG;
+  return norm360(l0 + c - 0.00569 - 0.00478 * Math.sin(omega));
+}
+
+const LON_TERMS = [
+  [0,0,1,0,6288774],[2,0,-1,0,1274027],[2,0,0,0,658314],[0,0,2,0,213618],
+  [0,1,0,0,-185116],[0,0,0,2,-114332],[2,0,-2,0,58793],[2,-1,-1,0,57066],
+  [2,0,1,0,53322],[2,-1,0,0,45758],[0,1,-1,0,-40923],[1,0,0,0,-34720],
+  [0,1,1,0,-30383],[2,0,0,-2,15327],[0,0,1,2,-12528],[0,0,1,-2,10980],
+  [4,0,-1,0,10675],[0,0,3,0,10034],[4,0,-2,0,8548],[2,1,-1,0,-7888],
+  [2,1,0,0,-6766],[1,0,-1,0,-5163],[1,1,0,0,4987],[2,-1,1,0,4036],
+  [2,0,2,0,3994],[4,0,0,0,3861],[2,0,-3,0,3665],[0,1,-2,0,-2689],
+  [2,0,-1,2,-2602],[2,-1,-2,0,2390],[1,0,1,0,-2348],[2,-2,0,0,2236],
+  [0,1,2,0,-2120],[0,2,0,0,-2069],[2,-2,-1,0,2048],[2,0,1,-2,-1773],
+  [2,0,0,2,-1595],[4,-1,-1,0,1215],[0,0,2,2,-1110],[3,0,-1,0,-892]
+];
+const LAT_TERMS = [
+  [0,0,0,1,5128122],[0,0,1,1,280602],[0,0,1,-1,277693],[2,0,0,-1,173237],
+  [2,0,-1,1,55413],[2,0,-1,-1,46271],[2,0,0,1,32573],[0,0,2,1,17198],
+  [2,0,1,-1,9266],[0,0,2,-1,8822],[2,-1,0,-1,8216],[2,0,-2,-1,4324],
+  [2,0,1,1,4200],[2,1,0,-1,-3359],[2,-1,-1,1,2463],[2,-1,0,1,2211],
+  [2,-1,-1,-1,2065],[0,1,-1,-1,-1870],[4,0,-1,-1,1828],[0,1,0,1,-1794]
+];
+const DIST_TERMS = [
+  [0,0,1,0,-20905355],[2,0,-1,0,-3699111],[2,0,0,0,-2955968],[0,0,2,0,-569925],
+  [0,1,0,0,48888],[0,0,0,2,-3149],[2,0,-2,0,246158],[2,-1,-1,0,-152138],
+  [2,0,1,0,-170733],[2,-1,0,0,-204586],[0,1,-1,0,-129620],[1,0,0,0,108743]
+];
+
+function moonPosition(jd) {
+  const t = (jd - 2451545.0) / 36525.0;
+  const t2 = t * t, t3 = t2 * t, t4 = t3 * t;
+  const lp = norm360(218.3164477 + 481267.88123421 * t - 0.0015786 * t2 + t3 / 538841 - t4 / 65194000);
+  const d  = norm360(297.8501921 + 445267.1114034 * t - 0.0018819 * t2 + t3 / 545868 - t4 / 113065000);
+  const m  = norm360(357.5291092 + 35999.0502909 * t - 0.0001536 * t2 + t3 / 24490000);
+  const mp = norm360(134.9633964 + 477198.8675055 * t + 0.0087414 * t2 + t3 / 69699 - t4 / 14712000);
+  const f  = norm360(93.2720950  + 483202.0175233 * t - 0.0036539 * t2 - t3 / 3526000 + t4 / 863310000);
+  const e = 1 - 0.002516 * t - 0.0000074 * t2, e2 = e * e;
+  const dr = d * DEG, mr = m * DEG, mpr = mp * DEG, fr = f * DEG;
+
+  let sl = 0, sb = 0, sr = 0;
+  for (const [a, b, c, g, k] of LON_TERMS) {
+    const am = Math.abs(b);
+    sl += k * (am === 1 ? e : am === 2 ? e2 : 1) * Math.sin(a * dr + b * mr + c * mpr + g * fr);
+  }
+  for (const [a, b, c, g, k] of LAT_TERMS) {
+    const am = Math.abs(b);
+    sb += k * (am === 1 ? e : am === 2 ? e2 : 1) * Math.sin(a * dr + b * mr + c * mpr + g * fr);
+  }
+  for (const [a, b, c, g, k] of DIST_TERMS) {
+    const am = Math.abs(b);
+    sr += k * (am === 1 ? e : am === 2 ? e2 : 1) * Math.cos(a * dr + b * mr + c * mpr + g * fr);
+  }
+  const lam = norm360(lp + sl / 1e6);
+  const beta = sb / 1e6;
+  const distKm = 385000.56 + sr / 1000;
+  const omega = (125.04452 - 1934.136261 * t) * DEG;
+  const lonApp = norm360(lam - (17.2 / 3600) * Math.sin(omega));
+  const eps = (23.439291 - 0.0130042 * t) * DEG;
+  const lr = lonApp * DEG, br = beta * DEG;
+  const ra = norm360(Math.atan2(Math.sin(lr) * Math.cos(eps) - Math.tan(br) * Math.sin(eps), Math.cos(lr)) * RAD);
+  const dec = Math.asin(Math.max(-1, Math.min(1, Math.sin(br) * Math.cos(eps) + Math.cos(br) * Math.sin(eps) * Math.sin(lr)))) * RAD;
+  return { lonApp, ra, dec, distKm };
+}
+
+function moonAltitudeAboveHorizon(jd, lat, lon) {
+  const pos = moonPosition(jd);
+  const t = (jd - 2451545.0) / 36525.0;
+  const gmst = norm360(280.46061837 + 360.98564736629 * (jd - 2451545.0) + 0.000387933 * t * t);
+  const ha = (norm360(gmst + lon) - pos.ra) * DEG;
+  const sinAlt = Math.sin(lat * DEG) * Math.sin(pos.dec * DEG) + Math.cos(lat * DEG) * Math.cos(pos.dec * DEG) * Math.cos(ha);
+  const alt = Math.asin(Math.max(-1, Math.min(1, sinAlt))) * RAD;
+  const parallax = Math.asin(6378.14 / pos.distKm) * RAD;
+  const h0 = parallax - (34 / 60) - 0.2725 * parallax;
+  return alt - h0;
+}
+
+function elongSigned(jd) {
+  const d = norm360(moonPosition(jd).lonApp - sunLongitude(jd));
+  return d > 180 ? d - 360 : d;
+}
+
+function phaseNameKa(angle) {
+  const a = norm360(angle);
+  if (a < 7 || a >= 353) return 'ახალი მთვარე';
+  if (a < 83) return 'მზარდი ნამგალი';
+  if (a < 97) return 'პირველი მეოთხედი';
+  if (a < 173) return 'მზარდი მთვარე';
+  if (a < 187) return 'სავსე მთვარე';
+  if (a < 263) return 'კლებადი მთვარე';
+  if (a < 277) return 'ბოლო მეოთხედი';
+  return 'კლებადი ნამგალი';
+}
+
+const monthCache = new Map();
+
+export function clearAstroCaches() {
+  monthCache.clear();
+  scheduleCache.clear();
+  astroDayCache.clear();
+}
+
+export function computeLunarMonth(year, month, city) {
+  const key = `${city.id}-${year}-${month}`;
+  if (monthCache.has(key)) return monthCache.get(key);
+
+  const tz = getCityOffsetHours(city);
+  const nDays = daysInMonth(year, month);
+  const jdMonthStart = julianDay(year, month, 1, -tz);
+  const jdStart = jdMonthStart - 34;
+  const jdEnd = jdMonthStart + nDays + 2;
+
+  const newMoons = [];
+  let jd = jdStart, prevE = elongSigned(jd);
+  while (jd < jdEnd) {
+    const jn = jd + 0.5, curE = elongSigned(jn);
+    if (prevE < 0 && curE >= 0 && (curE - prevE) < 90) {
+      let a = jd, b = jn;
+      for (let i = 0; i < 22; i++) {
+        const mid = 0.5 * (a + b);
+        if (elongSigned(mid) < 0) a = mid; else b = mid;
+      }
+      newMoons.push(0.5 * (a + b));
+    }
+    prevE = curE; jd = jn;
+  }
+
+  const rises = [];
+  const step = 1 / 48;
+  jd = jdStart;
+  let prevA = moonAltitudeAboveHorizon(jd, city.lat, city.lon);
+  while (jd < jdEnd) {
+    const jn = jd + step, curA = moonAltitudeAboveHorizon(jn, city.lat, city.lon);
+    if (prevA < 0 && curA >= 0) {
+      let a = jd, b = jn;
+      for (let i = 0; i < 16; i++) {
+        const mid = 0.5 * (a + b);
+        if (moonAltitudeAboveHorizon(mid, city.lat, city.lon) < 0) a = mid; else b = mid;
+      }
+      rises.push(0.5 * (a + b));
+    }
+    prevA = curA; jd = jn;
+  }
+
+  const combined = [...newMoons.map((t) => [t, true]), ...rises.map((t) => [t, false])].sort((a, b) => a[0] - b[0]);
+  const events = [];
+  let curDay = 0;
+  for (const [t, isNm] of combined) {
+    if (isNm) curDay = 1;
+    else if (curDay > 0) curDay = Math.min(30, curDay + 1);
+    if (curDay > 0) events.push({ jd: t, lunarDay: curDay, isNewMoon: isNm });
+  }
+
+  const result = [];
+  for (let d = 1; d <= nDays; d++) {
+    const jd0 = jdMonthStart + (d - 1);
+    const jd1 = jd0 + 1;
+    let startLunarDay = 1;
+    for (const ev of events) {
+      if (ev.jd < jd0) startLunarDay = ev.lunarDay;
+      else break;
+    }
+    const transitions = events
+      .filter((ev) => ev.jd >= jd0 && ev.jd < jd1)
+      .map((ev) => ({
+        lunarDay: ev.lunarDay,
+        minutes: Math.max(0, Math.min(1439, Math.round((ev.jd - jd0) * 1440))),
+        isNewMoon: ev.isNewMoon
+      }));
+
+    const jdNoon = jd0 + 0.5;
+    const moonN = moonPosition(jdNoon);
+    const sunN = sunLongitude(jdNoon);
+    const phaseAngle = norm360(moonN.lonApp - sunN);
+    const illumination = Math.max(0, Math.min(100, Math.round((1 - Math.cos(phaseAngle * DEG)) * 50)));
+    const zodiacAtNoon = Math.floor(moonN.lonApp / 30) % 12;
+
+    const signStart = Math.floor(moonPosition(jd0).lonApp / 30) % 12;
+    const signEnd = Math.floor(moonPosition(jd1).lonApp / 30) % 12;
+    let zodiacTransition = null;
+    if (signStart !== signEnd) {
+      let a = jd0, b = jd1;
+      for (let i = 0; i < 16; i++) {
+        const mid = 0.5 * (a + b);
+        if (Math.floor(moonPosition(mid).lonApp / 30) % 12 === signStart) a = mid; else b = mid;
+      }
+      zodiacTransition = { signIndex: signEnd, minutes: Math.max(0, Math.min(1439, Math.round((0.5 * (a + b) - jd0) * 1440))) };
+    }
+
+    const allLunarDays = [startLunarDay];
+    for (const t of transitions) if (t.lunarDay !== allLunarDays[allLunarDays.length - 1]) allLunarDays.push(t.lunarDay);
+
+    result.push({
+      year, month, day: d,
+      weekdayKa: weekdayKaFromDate(year, month, d),
+      isoDow: isoDayOfWeek(year, month, d),
+      startLunarDay,
+      transitions,
+      allLunarDays,
+      zodiacSignIndexAtNoon: zodiacAtNoon,
+      zodiacTransition,
+      illuminationPercent: illumination,
+      phaseAngleDeg: phaseAngle,
+      phaseNameKa: phaseNameKa(phaseAngle),
+      isNewMoonDay: transitions.some((t) => t.isNewMoon),
+      isFullMoonDay: Math.abs(phaseAngle - 180) < 7
+    });
+  }
+  monthCache.set(key, result);
+  return result;
+}
+
+export function computeLunarDay(y, m, d, city) {
+  return computeLunarMonth(y, m, city)[d - 1];
+}
+
+// ==================== FAVORABILITY (Haircut & Garden) ====================
+const HAIRCUT_GOOD = new Set([5, 8, 11, 13, 14, 19, 21, 22, 23, 26, 27, 28]);
+const HAIRCUT_BAD = new Set([1, 2, 4, 9, 15, 18, 20, 24, 29, 30]);
+const HAIRCUT_GOOD_S = new Set([1, 4, 5, 6, 9]);
+const HAIRCUT_BAD_S = new Set([0, 3, 7, 11]);
+const GARDEN_FERTILE = new Set([1, 3, 6, 7, 9, 11]);
+const GARDEN_BARREN = new Set([0, 2, 4, 10]);
+const GARDEN_BAD_D = new Set([9, 15, 29]);
+
+export function haircutRating(info) {
+  const ld = info.transitions.length ? info.transitions[info.transitions.length - 1].lunarDay : info.startLunarDay;
+  let score = 0;
+  if (HAIRCUT_GOOD.has(ld)) score += 2;
+  if (HAIRCUT_BAD.has(ld)) score -= 2;
+  if (HAIRCUT_GOOD_S.has(info.zodiacSignIndexAtNoon)) score += 1;
+  if (HAIRCUT_BAD_S.has(info.zodiacSignIndexAtNoon)) score -= 1;
+  if (info.isNewMoonDay || info.isFullMoonDay) score -= 1;
+  return score >= 1 ? 'good' : score <= -2 ? 'bad' : 'neutral';
+}
+
+export function gardenRating(info) {
+  const ld = info.transitions.length ? info.transitions[info.transitions.length - 1].lunarDay : info.startLunarDay;
+  if (info.isNewMoonDay || GARDEN_BAD_D.has(ld)) return 'bad';
+  if (GARDEN_FERTILE.has(info.zodiacSignIndexAtNoon)) return 'good';
+  if (GARDEN_BARREN.has(info.zodiacSignIndexAtNoon)) return 'bad';
+  return 'neutral';
+}
+
+export const FAV_LABEL = { good: 'ხელსაყრელი', neutral: 'ნეიტრალური', bad: 'არასასურველი' };
+export const FAV_COLOR = { good: '#5DD39E', neutral: '#E6C27A', bad: '#E68383' };
+
+// ==================== PLANETARY HOURS ====================
+export const CHALDEAN_PLANETS = [
+  { id: 'saturn', symbol: '♄', nameKa: 'სატურნი', hourTitleKa: 'სატურნის საათი' },
+  { id: 'jupiter', symbol: '♃', nameKa: 'იუპიტერი', hourTitleKa: 'იუპიტერის საათი' },
+  { id: 'mars', symbol: '♂', nameKa: 'მარსი', hourTitleKa: 'მარსის საათი' },
+  { id: 'sun', symbol: '☉', nameKa: 'მზე', hourTitleKa: 'მზის საათი' },
+  { id: 'venus', symbol: '♀', nameKa: 'ვენერა', hourTitleKa: 'ვენერას საათი' },
+  { id: 'mercury', symbol: '☿', nameKa: 'მერკური', hourTitleKa: 'მერკურის საათი' },
+  { id: 'moon', symbol: '☽', nameKa: 'მთვარე', hourTitleKa: 'მთვარის საათი' }
+];
+
+const RULER_BY_ISO_DOW = { 7: 'sun', 1: 'moon', 2: 'mars', 3: 'mercury', 4: 'jupiter', 5: 'venus', 6: 'saturn' };
+
+function sunriseSunsetMin(y, m, d, city) {
+  const tz = getCityOffsetHours(city);
+  const jdNoon = julianDay(y, m, d, 12);
+  const t = (jdNoon - 2451545.0) / 36525.0;
+  const l0 = norm360(280.46646 + t * (36000.76983 + t * 0.0003032));
+  const mAnom = 357.52911 + t * (35999.05029 - 0.0001537 * t);
+  const e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t);
+  const mr = mAnom * DEG;
+  const eqCtr = Math.sin(mr) * (1.914602 - t * (0.004817 + 0.000014 * t)) +
+    Math.sin(2 * mr) * (0.019993 - 0.000101 * t) + Math.sin(3 * mr) * 0.000289;
+  const omega = 125.04 - 1934.136 * t;
+  const appLon = l0 + eqCtr - 0.00569 - 0.00478 * Math.sin(omega * DEG);
+  const eps = 23 + (26 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60) / 60 + 0.00256 * Math.cos(omega * DEG);
+  const decl = Math.asin(Math.sin(eps * DEG) * Math.sin(appLon * DEG));
+  const yv = Math.pow(Math.tan(eps * DEG / 2), 2);
+  const l0r = l0 * DEG;
+  const eqTime = 4 * RAD * (yv * Math.sin(2 * l0r) - 2 * e * Math.sin(mr) + 4 * e * yv * Math.sin(mr) * Math.cos(2 * l0r) - 0.5 * yv * yv * Math.sin(4 * l0r) - 1.25 * e * e * Math.sin(2 * mr));
+  const cosHa = (Math.cos(90.833 * DEG) / (Math.cos(city.lat * DEG) * Math.cos(decl))) - Math.tan(city.lat * DEG) * Math.tan(decl);
+  const ha = Math.acos(Math.max(-1, Math.min(1, cosHa))) * RAD;
+  const noon = 720 - 4 * city.lon - eqTime + tz * 60;
+  return [Math.max(0, Math.min(1439, Math.round(noon - 4 * ha))), Math.max(0, Math.min(1439, Math.round(noon + 4 * ha)))];
+}
+
+const scheduleCache = new Map();
+
+export function computePlanetarySchedule(y, m, d, city) {
+  const key = `${city.id}-${y}-${m}-${d}`;
+  if (scheduleCache.has(key)) return scheduleCache.get(key);
+  const [sunrise, sunset] = sunriseSunsetMin(y, m, d, city);
+  const nextDt = new Date(Date.UTC(y, m - 1, d + 1));
+  const [nextRise] = sunriseSunsetMin(nextDt.getUTCFullYear(), nextDt.getUTCMonth() + 1, nextDt.getUTCDate(), city);
+  const dayH = (sunset - sunrise) / 12;
+  const nightH = (nextRise + 1440 - sunset) / 12;
+  const rulerId = RULER_BY_ISO_DOW[isoDayOfWeek(y, m, d)];
+  const startIdx = CHALDEAN_PLANETS.findIndex((p) => p.id === rulerId);
+  const slots = [];
+  for (let i = 0; i < 12; i++) {
+    slots.push({ index: i + 1, isDayHour: true, planet: CHALDEAN_PLANETS[(startIdx + i) % 7], startMin: Math.round(sunrise + i * dayH), endMin: Math.round(sunrise + (i + 1) * dayH) });
+  }
+  for (let i = 0; i < 12; i++) {
+    slots.push({ index: 13 + i, isDayHour: false, planet: CHALDEAN_PLANETS[(startIdx + 12 + i) % 7], startMin: Math.round(sunset + i * nightH), endMin: Math.round(sunset + (i + 1) * nightH) });
+  }
+  const out = { sunrise, sunset, dayRuler: CHALDEAN_PLANETS[startIdx], slots };
+  scheduleCache.set(key, out);
+  return out;
+}
+
+export function getCurrentPlanetarySlot(nowCity, city) {
+  const sched = computePlanetarySchedule(nowCity.year, nowCity.month, nowCity.day, city);
+  const nowMin = nowCity.hour * 60 + nowCity.minute;
+  if (nowMin < sched.sunrise) {
+    const prev = new Date(Date.UTC(nowCity.year, nowCity.month - 1, nowCity.day - 1));
+    const ySched = computePlanetarySchedule(prev.getUTCFullYear(), prev.getUTCMonth() + 1, prev.getUTCDate(), city);
+    const sh = nowMin + 1440;
+    const slot = ySched.slots.find((s) => sh >= s.startMin && sh < s.endMin) || ySched.slots[23];
+    return { slot, remainingMin: Math.max(1, slot.endMin - sh) };
+  }
+  const slot = sched.slots.find((s) => nowMin >= s.startMin && nowMin < s.endMin) || sched.slots[23];
+  return { slot, remainingMin: Math.max(1, slot.endMin - nowMin) };
+}
+
+// ==================== ASTRO EVENTS (Void of Course + 8 Retrograde Planets) ====================
+const ELEMENTS = {
+  mercury: [0.38709927, 0.00000037, 0.20563593, 0.00001906, 7.00497902, -0.00594749, 252.25032350, 149472.67411175, 77.45779628, 0.16047689, 48.33076593, -0.12534081],
+  venus:   [0.72333566, 0.00000390, 0.00677672, -0.00004107, 3.39467605, -0.00078890, 181.97909950, 58517.81538729, 131.60246718, 0.00268329, 76.67984255, -0.27769418],
+  earth:   [1.00000261, 0.00000562, 0.01671123, -0.00004392, -0.00001531, -0.01294668, 100.46457166, 35999.37244981, 102.93768193, 0.32327364, 0, 0],
+  mars:    [1.52371034, 0.00001847, 0.09339410, 0.00007882, 1.84969142, -0.00813131, -4.55343205, 19140.30268499, -23.94362959, 0.44441088, 49.55953891, -0.29257343],
+  jupiter: [5.20288700, -0.00011607, 0.04838624, -0.00013253, 1.30439695, -0.00183714, 34.39644051, 3034.74612775, 14.72847983, 0.21252668, 100.47390909, 0.20469106],
+  saturn:  [9.53667594, -0.00125060, 0.05386179, -0.00050991, 2.48599187, 0.00193609, 49.95424423, 1222.49362201, 92.59887831, -0.41897216, 113.66242448, -0.28867794],
+  uranus:  [19.18916464, -0.00196176, 0.04725744, -0.00004397, 0.77263783, -0.00242939, 313.23810451, 428.48202785, 170.95427630, 0.40805281, 74.01692503, 0.04240589],
+  neptune: [30.06992276, 0.00026291, 0.00859048, 0.00005105, 1.77004347, 0.00035372, -55.12002969, 218.45945325, 44.96476227, -0.32241464, 131.78422574, -0.00508664],
+  pluto:   [39.48211675, -0.00031596, 0.24882730, 0.00005170, 17.14001206, 0.00004818, 238.92903833, 145.20780515, 224.06891629, -0.04062942, 110.30393684, -0.01183482]
+};
+
+const ASTRO_PLANETS = [
+  { id: 'sun', symbol: '☉', nameKa: 'მზე' },
+  { id: 'mercury', symbol: '☿', nameKa: 'მერკური' },
+  { id: 'venus', symbol: '♀', nameKa: 'ვენერა' },
+  { id: 'mars', symbol: '♂', nameKa: 'მარსი' },
+  { id: 'jupiter', symbol: '♃', nameKa: 'იუპიტერი' },
+  { id: 'saturn', symbol: '♄', nameKa: 'სატურნი' },
+  { id: 'uranus', symbol: '♅', nameKa: 'ურანი' },
+  { id: 'neptune', symbol: '♆', nameKa: 'ნეპტუნი' },
+  { id: 'pluto', symbol: '♇', nameKa: 'პლუტონი' }
+];
+
+const ASPECTS = [
+  [0, 'შეერთება'], [60, 'სექსტილი'], [90, 'კვადრატი'], [120, 'ტრინი'],
+  [180, 'ოპოზიცია'], [240, 'ტრინი'], [270, 'კვადრატი'], [300, 'სექსტილი']
+];
+
+function helioXYZ(key, jd) {
+  const t = (jd - 2451545.0) / 36525.0;
+  const el = ELEMENTS[key];
+  const a = el[0] + el[1] * t, e = el[2] + el[3] * t, inc = (el[4] + el[5] * t) * DEG;
+  const l = norm360(el[6] + el[7] * t), wbar = norm360(el[8] + el[9] * t), om = norm360(el[10] + el[11] * t);
+  const w = (wbar - om) * DEG;
+  let m = norm360(l - wbar) * DEG;
+  if (m > Math.PI) m -= 2 * Math.PI;
+  let E = m;
+  for (let i = 0; i < 7; i++) E -= (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
+  const xp = a * (Math.cos(E) - e), yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+  const cO = Math.cos(om * DEG), sO = Math.sin(om * DEG), cw = Math.cos(w), sw = Math.sin(w), cI = Math.cos(inc), sI = Math.sin(inc);
+  return [(cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp, (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp];
+}
+
+function geoLon(id, jd) {
+  if (id === 'sun') return sunLongitude(jd);
+  const [ex, ey] = helioXYZ('earth', jd), [px, py] = helioXYZ(id, jd);
+  return norm360(Math.atan2(py - ey, px - ex) * RAD);
+}
+
+function signedDiff(a, b) {
+  let d = ((a - b + 180) % 360 + 360) % 360 - 180;
+  return d;
+}
+
+const astroDayCache = new Map();
+
+export function computeAstroEvents(y, m, d, city) {
+  const key = `${city.id}-${y}-${m}-${d}`;
+  if (astroDayCache.has(key)) return astroDayCache.get(key);
+  const tz = getCityOffsetHours(city);
+  const jd0 = julianDay(y, m, d, -tz), jd1 = jd0 + 1, jdNoon = jd0 + 0.5;
+
+  const retrogradePlanets = [];
+  for (const p of ASTRO_PLANETS.slice(1)) {
+    const l1 = geoLon(p.id, jdNoon - 0.5), l2 = geoLon(p.id, jdNoon + 0.5);
+    if (signedDiff(l2, l1) < 0) {
+      retrogradePlanets.push({ planet: p, zodiacSignIndex: Math.floor(geoLon(p.id, jdNoon) / 30) % 12 });
+    }
+  }
+
+  const findExit = (startJd) => {
+    const s0 = Math.floor(moonPosition(startJd).lonApp / 30) % 12;
+    let j = startJd;
+    while (j < startJd + 3.5) {
+      const jn = j + 1 / 24;
+      if (Math.floor(moonPosition(jn).lonApp / 30) % 12 !== s0) {
+        let a = j, b = jn;
+        for (let i = 0; i < 14; i++) {
+          const mid = 0.5 * (a + b);
+          if (Math.floor(moonPosition(mid).lonApp / 30) % 12 === s0) a = mid; else b = mid;
+        }
+        return [0.5 * (a + b), s0];
+      }
+      j = jn;
+    }
+    return [startJd + 2.5, s0];
+  };
+  const findEnter = (startJd) => {
+    const s0 = Math.floor(moonPosition(startJd).lonApp / 30) % 12;
+    let j = startJd;
+    while (j > startJd - 3.5) {
+      const jp = j - 1 / 24;
+      if (Math.floor(moonPosition(jp).lonApp / 30) % 12 !== s0) {
+        let a = jp, b = j;
+        for (let i = 0; i < 14; i++) {
+          const mid = 0.5 * (a + b);
+          if (Math.floor(moonPosition(mid).lonApp / 30) % 12 !== s0) a = mid; else b = mid;
+        }
+        return 0.5 * (a + b);
+      }
+      j = jp;
+    }
+    return startJd - 2.5;
+  };
+  const vocForPassage = (enterJd, exitJd, signIdx) => {
+    let lastJd = -1, lastP = ASTRO_PLANETS[0], lastAsp = '';
+    for (const p of ASTRO_PLANETS) {
+      let j = enterJd;
+      let prev = norm360(moonPosition(j).lonApp - geoLon(p.id, j));
+      while (j < exitJd) {
+        const jn = Math.min(j + 1 / 24, exitJd);
+        const cur = norm360(moonPosition(jn).lonApp - geoLon(p.id, jn));
+        for (const [target, name] of ASPECTS) {
+          const d1 = signedDiff(prev, target), d2 = signedDiff(cur, target);
+          if (((d1 <= 0 && d2 >= 0) || (d1 >= 0 && d2 <= 0)) && Math.abs(d2 - d1) < 30) {
+            let a = j, b = jn, fa = d1;
+            for (let i = 0; i < 12; i++) {
+              const mid = 0.5 * (a + b);
+              const fm = signedDiff(norm360(moonPosition(mid).lonApp - geoLon(p.id, mid)), target);
+              if ((fa <= 0 && fm <= 0) || (fa >= 0 && fm >= 0)) { a = mid; fa = fm; } else b = mid;
+            }
+            const ex = 0.5 * (a + b);
+            if (ex > lastJd && ex < exitJd - 1 / 1440) { lastJd = ex; lastP = p; lastAsp = name; }
+          }
+        }
+        prev = cur; j = jn;
+      }
+    }
+    return lastJd > 0 ? { startJd: lastJd, endJd: exitJd, signIdx, planet: lastP, aspectNameKa: lastAsp } : null;
+  };
+
+  const windows = [];
+  const enter1 = findEnter(jd0);
+  const [exit1, sign1] = findExit(jd0);
+  const w1 = vocForPassage(enter1, exit1, sign1);
+  if (w1) windows.push(w1);
+  if (exit1 < jd1) {
+    const [exit2, sign2] = findExit(exit1 + 0.01);
+    const w2 = vocForPassage(exit1, exit2, sign2);
+    if (w2) windows.push(w2);
+  }
+
+  const voidOfCourseIntervals = [];
+  for (const w of windows) {
+    const cs = Math.max(w.startJd, jd0), ce = Math.min(w.endJd, jd1);
+    if (ce > cs + 1 / 1440) {
+      voidOfCourseIntervals.push({
+        startMin: Math.max(0, Math.min(1439, Math.round((cs - jd0) * 1440))),
+        endMin: Math.max(1, Math.min(1440, Math.round((ce - jd0) * 1440))),
+        zodiacSignIndex: w.signIdx,
+        lastAspectPlanet: w.planet,
+        lastAspectNameKa: w.aspectNameKa
+      });
+    }
+  }
+  const out = { retrogradePlanets, voidOfCourseIntervals };
+  astroDayCache.set(key, out);
+  return out;
+}
+
+// ==================== NUMEROLOGY ====================
+export const CELL_TITLES_KA = {
+  1: 'ხასიათი და ნებისყოფა', 2: 'ენერგია', 3: 'ინტერესი და მეცნიერება',
+  4: 'ჯანმრთელობა', 5: 'ლოგიკა და ინტუიცია', 6: 'შრომისმოყვარეობა',
+  7: 'იღბალი', 8: 'მოვალეობის გრძნობა', 9: 'გონება და მეხსიერება'
+};
+export const CELL_SHORT_KA = {
+  1: 'ხასიათი', 2: 'ენერგია', 3: 'ინტერესი', 4: 'ჯანმრთ.', 5: 'ლოგიკა',
+  6: 'შრომა', 7: 'იღბალი', 8: 'მოვალეობა', 9: 'გონება'
+};
+
+const digitSum = (n) => String(Math.abs(n)).split('').reduce((s, c) => s + (+c), 0);
+const lineLevel = (c) => c <= 1 ? 'სუსტი' : c === 2 ? 'საშუალო' : c === 3 ? 'კარგი' : c === 4 ? 'ძლიერი' : 'ძალიან ძლიერი';
+
+export function calcNumerology(y, m, d) {
+  const s = `${d}${m}${y}`;
+  const n1 = digitSum(s), n2 = digitSum(n1);
+  const n3 = Math.abs(n1 - 2 * (+String(d)[0])), n4 = digitSum(n3);
+  const all = `${s}${n1}${n2}${n3}${n4}`;
+  const counts = {};
+  for (let k = 1; k <= 9; k++) counts[k] = [...all].filter((ch) => ch === String(k)).length;
+  let lp = n1;
+  while (lp > 9 && lp !== 11 && lp !== 22 && lp !== 33) lp = digitSum(lp);
+  const lpDisplay = lp === 11 ? '11/2' : lp === 22 ? '22/4' : lp === 33 ? '33/6' : String(lp);
+  const c2 = counts[2];
+  const psychoTypeId = c2 === 0 ? 'vampir' : c2 === 1 ? 'neutral' : c2 === 2 ? 'donor' : c2 === 3 ? 'light-magician' : 'dark-magician';
+  const lines = [
+    ['მიზანდასახულობა', '1–4–7', counts[1] + counts[4] + counts[7]],
+    ['ოჯახისუნარიანობა', '2–5–8', counts[2] + counts[5] + counts[8]],
+    ['სტაბილურობა', '3–6–9', counts[3] + counts[6] + counts[9]],
+    ['თვითშეფასება', '1–2–3', counts[1] + counts[2] + counts[3]],
+    ['მატერიალური დამოუკიდებლობა', '4–5–6', counts[4] + counts[5] + counts[6]],
+    ['ნიჭი', '7–8–9', counts[7] + counts[8] + counts[9]],
+    ['ტემპერამენტი', '3–5–7', counts[3] + counts[5] + counts[7]],
+    ['სულიერება', '1–5–9', counts[1] + counts[5] + counts[9]]
+  ].map(([titleKa, digitsLabel, strength]) => ({ titleKa, digitsLabel, strength, levelKa: lineLevel(strength) }));
+
+  return { n1, n2, n3, n4, counts, lifePathKey: String(lp), lifePathDisplay: lpDisplay, psychoTypeId, lines };
+}
+
+export function calcCompatibility(d1, d2) {
+  const p1 = calcNumerology(d1.y, d1.m, d1.d), p2 = calcNumerology(d2.y, d2.m, d2.d);
+  const cDiff = Math.abs(p1.counts[1] - p2.counts[1]);
+  const charScore = (p1.counts[1] === 3 || p2.counts[1] === 3) ? 90 : cDiff === 1 ? 88 : (cDiff === 0 && p1.counts[1] <= 2) ? 82 : (cDiff === 0 && p1.counts[1] >= 4) ? 58 : cDiff === 2 ? 75 : 65;
+  const e1 = p1.counts[2], e2 = p2.counts[2];
+  const energyScore = ((e1 >= 2 && e2 <= 1) || (e2 >= 2 && e1 <= 1)) ? 92 : (e1 >= 2 && e2 >= 2) ? 84 : (e1 + e2 === 2) ? 76 : 60;
+  const f1 = p1.lines[1].strength, f2 = p2.lines[1].strength, fDiff = Math.abs(f1 - f2);
+  const famScore = (f1 >= 3 && f2 >= 3) ? 94 : (fDiff <= 1 && f1 + f2 >= 4) ? 84 : fDiff <= 2 ? 74 : 62;
+  const tDiff = Math.abs(p1.lines[6].strength - p2.lines[6].strength);
+  const tempScore = tDiff === 0 ? 92 : tDiff === 1 ? 84 : tDiff === 2 ? 72 : 58;
+  const lp1 = p1.n2 > 9 ? digitSum(p1.n2) : p1.n2, lp2 = p2.n2 > 9 ? digitSum(p2.n2) : p2.n2;
+  const sameG = [[1,5,7],[2,4,8],[3,6,9]].some((g) => g.includes(lp1) && g.includes(lp2));
+  const lpScore = lp1 === lp2 ? 86 : sameG ? 92 : [2,4].includes(Math.abs(lp1 - lp2)) ? 78 : 68;
+  const dims = [
+    { titleKa: 'ბედის რიცხვების თანხვედრა', score: lpScore, summaryKa: `ბედის რიცხვები: ${p1.lifePathDisplay} და ${p2.lifePathDisplay}.` },
+    { titleKa: 'ხასიათი და ნებისყოფა', score: charScore, summaryKa: charScore >= 85 ? 'ხასიათები ჰარმონიულად ავსებს ერთმანეთს.' : charScore >= 70 ? 'კარგი ბალანსია, შეთანხმებით ძლიერდება.' : 'ორივეს ძლიერი ნებისყოფა აქვს — მნიშვნელოვანია საზღვრების პატივისცემა.' },
+    { titleKa: 'ენერგეტიკული ბალანსი', score: energyScore, summaryKa: energyScore >= 88 ? 'შესანიშნავი ენერგეტიკული გაცვლა.' : energyScore >= 75 ? 'სტაბილური და კომფორტული ენერგეტიკული ფონი.' : 'ორივეს სჭირდება პირადი სივრცე ძალების აღსადგენად.' },
+    { titleKa: 'ოჯახისუნარიანობა', score: famScore, summaryKa: famScore >= 85 ? 'ოჯახური ღირებულებები მაღალ დონეზეა თანხვედრაში.' : 'კარგი საფუძველია ღია კომუნიკაციით.' },
+    { titleKa: 'ტემპერამენტი', score: tempScore, summaryKa: tempScore >= 84 ? 'ემოციური რიტმი ახლოსაა — ადვილად უგებთ ერთმანეთს.' : 'განსხვავებული რიტმი ურთიერთობას მრავალფეროვნებას მატებს.' }
+  ];
+  const overall = Math.round(dims.reduce((s, x) => s + x.score, 0) / dims.length);
+  const verdict = overall >= 85 ? 'ძალიან მაღალი შეთავსებადობა' : overall >= 75 ? 'კარგი და ჰარმონიული შეთავსებადობა' : overall >= 65 ? 'საშუალო შეთავსებადობა' : 'კონტრასტული წყვილი';
+  return { overall, verdict, dims };
+}
+
+// ==================== 5-IN-1 HOROSCOPES ====================
+export const RUNE_SYMBOLS = ['ᚠ','ᚢ','ᚦ','ᚨ','ᚱ','ᚲ','ᚷ','ᚹ','ᚺ','ᚾ','ᛁ','ᛃ','ᛇ','ᛈ','ᛉ','ᛊ','ᛏ','ᛒ','ᛖ','ᛗ','ᛚ','ᛜ','ᛟ','ᛞ'];
+export const EASTERN_SYMBOLS = ['🐀','🐂','🐅','🐇','🐉','🐍','🐎','🐐','🐒','🐓','🐕','🐖'];
+const ELEMENTS_KA = ['ხე', 'ცეცხლი', 'მიწა', 'მეტალი', 'წყალი'];
+
+export function calcHoroscopes(y, m, d) {
+  const ey = (m === 1 || (m === 2 && d < 4)) ? y - 1 : y;
+  const easternIndex = (((ey - 1984) % 12) + 12) % 12;
+  const easternElementKa = ELEMENTS_KA[Math.floor(((((ey - 1984) % 10) + 10) % 10) / 2)];
+  const md = m * 100 + d;
+  const inR = (a, b) => md >= a && md <= b;
+  const druidSlug =
+    md === 321 ? 'dub' : md === 624 ? 'beryoza' : md === 923 ? 'maslina' : md === 1222 ? 'buk' :
+    (inR(1223,1231)||md===101||inR(625,704)) ? 'yablonya' :
+    (inR(102,111)||inR(705,714)) ? 'pixta' : (inR(112,124)||inR(715,725)) ? 'vyaz' :
+    (inR(125,203)||inR(726,804)) ? 'kiparis' : (inR(204,208)||inR(501,514)||inR(805,813)) ? 'topol' :
+    (inR(209,218)||inR(814,823)) ? 'kartas' : (inR(219,229)||inR(824,902)) ? 'sosna' :
+    (inR(301,310)||inR(903,912)) ? 'iva' : (inR(311,320)||inR(913,922)) ? 'lipa' :
+    (inR(322,331)||inR(924,1003)) ? 'oreshnik' : (inR(401,410)||inR(1004,1013)) ? 'ryabina' :
+    (inR(411,420)||inR(1014,1023)) ? 'klyon' : (inR(421,430)||inR(1024,1102)) ? 'orex' :
+    (inR(515,524)||inR(1112,1121)) ? 'kashtan' : (inR(525,603)||inR(1122,1201)) ? 'yasen' :
+    (inR(604,613)||inR(1202,1211)) ? 'grab' : (inR(614,623)||inR(1212,1221)) ? 'inzhir' : 'zhasmin';
+
+  const daysDiff = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2000, 0, 1)) / 86400000);
+  const mayanOffset = ((daysDiff % 20) + 20) % 20;
+
+  const runeRanges = [
+    [323,405],[406,420],[421,505],[506,520],[521,605],[606,620],[621,706],[707,722],
+    [723,807],[808,822],[823,907],[908,922],[923,1007],[1008,1022],[1023,1106],[1107,1121],
+    [1122,1206],[1207,1221],[1222,1231],[106,120],[121,204],[205,219],[220,307],[308,322]
+  ];
+  let runeIndex = 18; // Jan 1..5 is also 18 (Ehwaz)
+  for (let i = 0; i < runeRanges.length; i++) {
+    if (inR(runeRanges[i][0], runeRanges[i][1])) { runeIndex = i; break; }
+  }
+
+  const taroRanges = [
+    [321,330],[331,409],[410,420],[421,430],[501,510],[511,520],[521,531],[601,610],[611,621],
+    [622,701],[702,711],[712,722],[723,801],[802,811],[812,822],[823,901],[902,911],[912,922],
+    [923,1002],[1003,1012],[1013,1023],[1024,1102],[1103,1112],[1113,1122],[1123,1202],[1203,1212],[1213,1221],
+    [1222,1231],[101,110],[111,120],[121,130],[131,209],[210,219],[220,229],[301,310],[311,320]
+  ];
+  let taroIndex = 35;
+  for (let i = 0; i < taroRanges.length; i++) {
+    if (inR(taroRanges[i][0], taroRanges[i][1])) { taroIndex = i; break; }
+  }
+
+  return { easternIndex, easternElementKa, druidSlug, mayanOffset, runeIndex, runeSymbol: RUNE_SYMBOLS[runeIndex], taroIndex };
+}
+
+// ==================== LOVE / DESTINY CARDS ====================
+const YEAR_PLANETS = [
+  ['☿', 'მერკური', 'კომუნიკაცია, სწავლა, სწრაფი სიახლეები'],
+  ['♀', 'ვენერა', 'სიყვარული, სილამაზე, სახლი და ფინანსები'],
+  ['♂', 'მარსი', 'აქტივობა, ენერგია, ამბიცია და ქმედება'],
+  ['♃', 'იუპიტერი', 'წარმატება, გაფართოება, ბარაქა და იღბალი'],
+  ['♄', 'სატურნი', 'პასუხისმგებლობა, შრომა, გამოცდა და დისციპლინა'],
+  ['♅', 'ურანი', 'მოულოდნელი ცვლილებები, თავისუფლება, იდეები'],
+  ['♆', 'ნეპტუნი', 'ოცნებები, ინტუიცია, მოგზაურობა და სულიერება']
+];
+
+export const solarValue = (m, d) => Math.max(0, Math.min(52, 55 - (2 * m + d)));
+export const isRedSuit = (sv) => (sv >= 1 && sv <= 13) || (sv >= 27 && sv <= 39);
+
+function quadrate(deck) {
+  const p1 = [[], [], [], []];
+  let idx = 0;
+  while (idx < 48) {
+    for (let p = 0; p < 4; p++) { p1[p].push(deck[idx++], deck[idx++], deck[idx++]); }
+  }
+  for (let p = 0; p < 4; p++) p1[p].push(deck[idx++]);
+  const mid = [...p1[3], ...p1[2], ...p1[1], ...p1[0]];
+  const p2 = [[], [], [], []];
+  for (let i = 0; i < 52; i++) p2[i % 4].push(mid[i]);
+  return [...p2[3], ...p2[2], ...p2[1], ...p2[0]];
+}
+
+let spreadsCache = null;
+function getSpreads() {
+  if (spreadsCache) return spreadsCache;
+  let cur = Array.from({ length: 52 }, (_, i) => i + 1);
+  spreadsCache = [cur];
+  for (let i = 0; i < 91; i++) { cur = quadrate(cur); spreadsCache.push(cur); }
+  return spreadsCache;
+}
+
+export function calcLoveYearly(birth, today) {
+  const birthSv = solarValue(birth.m, birth.d);
+  const dailySv = solarValue(today.month, today.day);
+  const bDateThisYear = new Date(Date.UTC(today.year, birth.m - 1, Math.min(birth.d, daysInMonth(today.year, birth.m))));
+  const todayUtc = new Date(Date.UTC(today.year, today.month - 1, today.day));
+  const lastB = bDateThisYear > todayUtc
+    ? new Date(Date.UTC(today.year - 1, birth.m - 1, Math.min(birth.d, daysInMonth(today.year - 1, birth.m))))
+    : bDateThisYear;
+  const age = Math.max(0, Math.min(90, lastB.getUTCFullYear() - birth.y));
+  const spread = getSpreads()[Math.max(1, Math.min(91, age + 1))];
+  const pos = Math.max(0, spread.indexOf(birthSv === 0 ? 1 : birthSv));
+  const periods = [];
+  for (let i = 0; i < 7; i++) {
+    const s = new Date(lastB.getTime() + i * 52 * 86400000);
+    const e = i < 6 ? new Date(lastB.getTime() + ((i + 1) * 52 - 1) * 86400000) : new Date(Date.UTC(lastB.getUTCFullYear() + 1, lastB.getUTCMonth(), lastB.getUTCDate() - 1));
+    periods.push({
+      symbol: YEAR_PLANETS[i][0], nameKa: YEAR_PLANETS[i][1], themeKa: YEAR_PLANETS[i][2],
+      cardSv: spread[(pos + i + 1) % 52],
+      startStr: `${pad2(s.getUTCDate())}.${pad2(s.getUTCMonth() + 1)}`,
+      endStr: `${pad2(e.getUTCDate())}.${pad2(e.getUTCMonth() + 1)}`,
+      isCurrent: todayUtc >= s && todayUtc <= e
+    });
+  }
+  return { birthSv, dailySv, age, periods };
+}
+
+export function calcLoveRelationship(b1, b2) {
+  const sv1 = solarValue(b1.m, b1.d), sv2 = solarValue(b2.m, b2.d);
+  if (sv1 === sv2) return { sv1, sv2, symbol: '✦', score: 88, titleKa: 'ტყუპი ბარათები (სარკისებური კავშირი)', text: 'თქვენ ერთი და იგივე დაბადების ბარათი გაქვთ — ღრმა ურთიერთგაგება და მსგავსი ხედვა გაქვთ.' };
+  const life = getSpreads()[1];
+  const p1 = Math.max(0, life.indexOf(sv1 === 0 ? 1 : sv1)), p2 = Math.max(0, life.indexOf(sv2 === 0 ? 1 : sv2));
+  const idx = (((p2 - p1) % 52) + 52) % 52 % 7;
+  const defs = [
+    ['☿', 84, 'მერკურის კავშირი — გონებრივი სიახლოვე', 'საუბარი, იუმორის გრძნობა და საერთო ინტერესები ამ ურთიერთობის მთავარი ძალაა.'],
+    ['♀', 94, 'ვენერას კავშირი — სიყვარული და მიზიდულობა', 'ერთ-ერთი ყველაზე თბილი და ჰარმონიული კავშირი ბედის მატრიცაში.'],
+    ['♂', 78, 'მარსის კავშირი — ვნება და ენერგია', 'ძლიერი მიზიდულობა და დინამიკა; ენერგია საერთო მიზნებისკენ მიმართეთ.'],
+    ['♃', 92, 'იუპიტერის კავშირი — ბარაქა და მხარდაჭერა', 'კეთილგანწყობილი და იღბლიანი კავშირი, რომელიც ორივეს ზრდას უწყობს ხელს.'],
+    ['♄', 68, 'სატურნის კავშირი — კარმული გაკვეთილი', 'სერიოზული და ღრმა კავშირი, რომელიც პატივისცემით ძლიერდება და ხანგრძლივი ხდება.'],
+    ['♅', 80, 'ურანის კავშირი — თავისუფლება და მეგობრობა', 'თავისუფალი და მეგობრული კავშირი — მთავარია პირადი სივრცის პატივისცემა.'],
+    ['♆', 86, 'ნეპტუნის კავშირი — სულიერი და რომანტიკული ბმა', 'ღრმა ინტუიციური და რომანტიკული კავშირი.']
+  ];
+  const [symbol, score, titleKa, text] = defs[idx];
+  return { sv1, sv2, symbol, score, titleKa, text };
+}
+
+// ==================== MOON PHASE SVG ====================
+export function moonPhaseSvg(phaseAngleDeg, size = 44) {
+  const a = norm360(phaseAngleDeg);
+  const r = size / 2 - 2, cx = size / 2, cy = size / 2;
+  const rx = Math.abs(Math.cos(a * DEG)) * r;
+  const waxing = a <= 180;
+  let path = '';
+  if (a > 2 && a < 358) {
+    if (waxing) {
+      const sweepInner = a < 90 ? 0 : 1;
+      path = `M ${cx} ${cy - r} A ${r} ${r} 0 0 1 ${cx} ${cy + r} A ${rx.toFixed(2)} ${r} 0 0 ${sweepInner} ${cx} ${cy - r} Z`;
+    } else {
+      const sweepInner = a < 270 ? 1 : 0;
+      path = `M ${cx} ${cy - r} A ${r} ${r} 0 0 0 ${cx} ${cy + r} A ${rx.toFixed(2)} ${r} 0 0 ${sweepInner} ${cx} ${cy - r} Z`;
+    }
+  }
+  const rim = (a > 165 && a < 195) ? '#F2CE82' : '#263459';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="flex-shrink:0"><circle cx="${cx}" cy="${cy}" r="${r}" fill="#1A233E" stroke="${rim}" stroke-width="1.5"/>${path ? `<path d="${path}" fill="#F2CE82"/>` : ''}</svg>`;
+}
