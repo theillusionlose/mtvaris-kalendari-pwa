@@ -343,6 +343,7 @@ async function renderCalendar() {
           <div class="pill-badge" style="background:${FAV_COLOR[hc]}22;border:1px solid ${FAV_COLOR[hc]}66;color:${FAV_COLOR[hc]}">✂ თმის შეჭრა<br>${FAV_LABEL[hc]}</div>
           <div class="pill-badge" style="background:${FAV_COLOR[gd]}22;border:1px solid ${FAV_COLOR[gd]}66;color:${FAV_COLOR[gd]}">🌱 მებაღეობა<br>${FAV_LABEL[gd]}</div>
         </div>
+        <div class="muted" style="font-size:10.5px;margin-top:6px;line-height:1.35">შეფასება: ზოგადი მთვარის ასტროლოგიის წესებით (მთვარის დღე + ზოდიაქო + ფაზა; tragos.ru-ს კონკრეტული დღის ტექსტი არ არის)</div>
         <div class="divider"></div>
         <div class="muted" style="font-size:12px;margin-bottom:4px">მთვარის დღეების განრიგი (${esc(state.city.nameKa)}):</div>
         <div style="font-size:13.5px">• 00:00-დან — მთვარის ${formatLunarDayOrdinal(info.startLunarDay)}</div>
@@ -366,6 +367,7 @@ async function renderCalendar() {
             <div class="gold bold" style="font-size:15.5px;margin-bottom:6px">${esc(s.title)}</div>
             <div class="prose">${esc(s.text)}</div>
           </div>`).join('')}
+        <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">განმარტება: tragos.ru/lunar-calendar • დროები: Jean Meeus (ELP-2000)</div>
       ` : ''}
     `;
   } else if (state.detailTab === 'hours') {
@@ -409,6 +411,7 @@ async function renderCalendar() {
       ${sched.slots.filter((s) => s.isDayHour).map(renderSlot).join('')}
       <div class="gold-dim bold" style="font-size:12.5px;margin:8px 0">ღამის საათები</div>
       ${sched.slots.filter((s) => !s.isDayHour).map(renderSlot).join('')}
+      <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">განმარტებები: tragos.ru/astrology/planetary-hour • მზის დროები: NOAA / Jean Meeus</div>
     `;
   } else {
     const astro = computeAstroEvents(y, m, d, state.city);
@@ -458,6 +461,7 @@ async function renderCalendar() {
                 ` : ''}
               </div>`;
           }).join('')}
+      <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">განმარტებები: tragos.ru/astrology • ეფემერიდები: JPL J2000 (Standish 1992)</div>
     `;
   }
 
@@ -585,6 +589,7 @@ async function renderNumerology() {
 
       ${lp ? `<div class="card"><div class="gold bold" style="font-size:15.5px;margin-bottom:6px">ბედის რიცხვი: ${esc(lp.title)}</div><div class="prose">${esc(lp.text)}</div></div>` : ''}
       ${psy ? `<div class="card"><div class="gold bold" style="font-size:15.5px;margin-bottom:6px">ფსიქოენერგეტიკა: ${esc(psy.title)}</div><div class="prose">${esc(psy.text)}</div></div>` : ''}
+      <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">წყარო: tragos.ru/numerology (პითაგორას კვადრატი, ბედის რიცხვი, ფსიქოენერგეტიკა)</div>
     `;
   } else {
     const rep = calcCompatibility(state.birth1, state.birth2);
@@ -619,6 +624,7 @@ async function renderNumerology() {
           <div class="muted" style="font-size:13px;margin-top:6px">${dm.summaryKa}</div>
         </div>`;
       }).join('')}
+      <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">გამოთვლა: ალექსანდროვის ფსიქომატრიცის წესებით (არ არის გადმოტანილი tragos.ru-ს ტექსტიდან)</div>
     `;
   }
 
@@ -670,11 +676,46 @@ async function renderHoroscopes() {
     ]);
     const res = calcHoroscopes(state.birth1.y, state.birth1.m, state.birth1.d);
     const entries = {
-      eastern: { label: '🐉 აღმოსავლური', entry: eastern[res.easternIndex], extra: `${EASTERN_SYMBOLS[res.easternIndex]} ${eastern[res.easternIndex]?.title} (${res.easternElementKa})` },
-      druid: { label: '🌳 დრუიდები', entry: druid[res.druidSlug], extra: druid[res.druidSlug]?.title },
-      mayan: { label: '☀ მაია', entry: mayan[res.mayanOffset], extra: mayan[res.mayanOffset]?.title },
-      runes: { label: `${res.runeSymbol} რუნები`, entry: runes[res.runeIndex], extra: `${res.runeSymbol} ${runes[res.runeIndex]?.title}` },
-      taro: { label: '🃏 ტარო', entry: taro[res.taroIndex], extra: taro[res.taroIndex]?.title }
+      eastern: {
+        label: '🐉 აღმოსავლური',
+        titleKa: 'აღმოსავლური ჰოროსკოპი',
+        entry: res.easternIndex !== null ? eastern[res.easternIndex] : null,
+        extra: res.easternIndex !== null ? `${EASTERN_SYMBOLS[res.easternIndex]} ${eastern[res.easternIndex]?.title} (${res.easternElementKa})` : '⚠ წყაროზე არ არის',
+        error: res.easternErrorKa,
+        source: 'წყარო: tragos.ru/horoscopes/eastern • სტიქია: კლასიკური 60-წლიანი ჩინური ციკლი'
+      },
+      druid: {
+        label: '🌳 დრუიდები',
+        titleKa: 'დრუიდების ჰოროსკოპი',
+        entry: res.druidSlug !== null ? druid[res.druidSlug] : null,
+        extra: res.druidSlug !== null ? druid[res.druidSlug]?.title : '⚠ წყაროზე არ არის (404)',
+        error: res.druidErrorKa,
+        source: 'წყარო: tragos.ru/horoscopes/druid'
+      },
+      mayan: {
+        label: '☀ მაია',
+        titleKa: 'მაიას ჰოროსკოპი',
+        entry: res.mayanOffset !== null ? mayan[res.mayanOffset] : null,
+        extra: res.mayanOffset !== null ? mayan[res.mayanOffset]?.title : '⚠ წყაროზე არ არის',
+        error: res.mayanErrorKa,
+        source: 'წყარო: tragos.ru/horoscopes/mayan'
+      },
+      runes: {
+        label: `${res.runeSymbol || 'ᛟ'} რუნები`,
+        titleKa: 'რუნების ჰოროსკოპი',
+        entry: res.runeIndex !== null ? runes[res.runeIndex] : null,
+        extra: res.runeIndex !== null ? `${res.runeSymbol} ${runes[res.runeIndex]?.title}` : '⚠ წყაროზე არ არის (404)',
+        error: res.runeErrorKa,
+        source: 'წყარო: tragos.ru/horoscopes/runes'
+      },
+      taro: {
+        label: '🃏 ტარო',
+        titleKa: 'ტაროს ჰოროსკოპი',
+        entry: taro[res.taroIndex],
+        extra: taro[res.taroIndex]?.title,
+        error: null,
+        source: 'წყარო: tragos.ru/horoscopes/taro'
+      }
     };
     const active = entries[state.horoSys];
 
@@ -691,18 +732,34 @@ async function renderHoroscopes() {
 
       <div class="card card-elev">
         <div class="gold bold" style="font-size:14px;margin-bottom:8px">შენი 5 ნიშანი</div>
-        ${Object.entries(entries).map(([k, v]) => `
-          <div class="row-between clickable" data-hsys="${k}" style="padding:8px 10px;border-radius:10px;margin-bottom:6px;background:${state.horoSys === k ? 'rgba(242,206,130,0.16)' : 'var(--surface)'};border:1px solid ${state.horoSys === k ? 'var(--gold)' : 'var(--border)'}">
+        ${Object.entries(entries).map(([k, v]) => {
+          const isSel = state.horoSys === k;
+          const isErr = !!v.error;
+          const bg = (isSel && isErr) ? 'rgba(230,131,131,0.16)' : isSel ? 'rgba(242,206,130,0.16)' : 'var(--surface)';
+          const brd = (isSel && isErr) ? 'var(--coral)' : isSel ? 'var(--gold)' : isErr ? 'rgba(230,131,131,0.45)' : 'var(--border)';
+          const txtCls = isErr ? 'coral' : isSel ? 'gold' : '';
+          return `
+          <div class="row-between clickable" data-hsys="${k}" style="padding:8px 10px;border-radius:10px;margin-bottom:6px;background:${bg};border:1px solid ${brd}">
             <span class="muted" style="font-size:12.5px">${v.label}</span>
-            <span class="${state.horoSys === k ? 'gold' : ''} bold" style="font-size:13px">${esc(v.extra)}</span>
-          </div>`).join('')}
+            <span class="${txtCls} bold" style="font-size:13px">${esc(v.extra)}</span>
+          </div>`;
+        }).join('')}
       </div>
 
-      ${active?.entry ? `
+      ${active?.error ? `
+        <div class="card card-elev" style="border-color:rgba(230,131,131,0.65)">
+          <div class="gold-dim bold" style="font-size:12px">${active.titleKa}</div>
+          <div class="coral bold" style="font-size:17.5px;margin:3px 0 8px">⚠ წყაროს ხარვეზი — tragos.ru</div>
+          <div class="prose">${esc(active.error)}</div>
+          <div class="divider"></div>
+          <a class="ext-link" href="https://tragos.ru/horoscopes/${state.horoSys}" target="_blank" rel="noopener">გახსნა: tragos.ru/horoscopes/${state.horoSys} ↗</a>
+        </div>` : active?.entry ? `
         <div class="card">
-          <div class="gold-dim bold" style="font-size:12px">${active.label}</div>
+          <div class="gold-dim bold" style="font-size:12px">${active.titleKa}</div>
           <div class="gold bold" style="font-size:18px;margin:3px 0 8px">${esc(active.extra)}</div>
           <div class="prose">${esc(active.entry.text)}</div>
+          <div class="divider"></div>
+          <div class="gold-dim" style="font-size:11.5px">${active.source}</div>
         </div>` : ''}
     `;
   } else {
@@ -758,6 +815,8 @@ async function renderHoroscopes() {
           <div class="gold bold" style="font-size:17px">${esc(bc.code)} — ${esc(bc.title)}</div>
           ${bc.subtitle ? `<div class="gold-dim bold" style="font-size:13px;margin:2px 0 8px">${esc(bc.subtitle)}</div>` : ''}
           <div class="prose">${esc(bc.text)}</div>
+          <div class="divider"></div>
+          <div class="gold-dim" style="font-size:11.5px">ბარათების ტექსტები: tragos.ru/lovecards • მატრიცა: Robert Camp / Olney Richmond</div>
         </div>
       `;
     } else {
@@ -794,6 +853,8 @@ async function renderHoroscopes() {
             <span class="green bold" style="font-size:20px">${rel.score}%</span>
           </div>
           <div class="prose" style="margin-top:8px">${rel.text}</div>
+          <div class="divider"></div>
+          <div class="gold-dim" style="font-size:11.5px">ბარათების ტექსტები: tragos.ru/lovecards • ურთიერთობის შეფასება: Robert Camp-ის მატრიცული გამოთვლა</div>
         </div>
       `;
     }
@@ -978,7 +1039,7 @@ async function renderOracles() {
   }
 
   contentEl.innerHTML = `
-    <div class="page-header"><div><h1 class="page-title">ორაკულები</h1><div class="subtitle">ი-ძინი • ლენორმანი • ანგელოზები • ოშო ძენ ტარო</div></div></div>
+    <div class="page-header"><div><h1 class="page-title">ორაკულები</h1><div class="subtitle">ი-ძინი • ლენორმანი • ანგელოზები • ოშო ძენ ტარო</div><div class="gold-dim" style="font-size:11px;margin-top:2px">წყარო: tragos.ru/gadaniya (ტექსტები და ილუსტრაციები)</div></div></div>
     <div class="chips">${decks.map(([id, lbl]) => `<button class="chip ${state.oracleDeck === id ? 'active' : ''}" data-od="${id}">${lbl}</button>`).join('')}</div>
     ${body}
   `;
@@ -1081,7 +1142,7 @@ async function renderDreams() {
   }
 
   contentEl.innerHTML = `
-    <div class="page-header"><div><h1 class="page-title">სიზმრები</h1><div class="subtitle">120 სიმბოლოს ლექსიკონი • მთვარის სიზმრების დღიური</div></div></div>
+    <div class="page-header"><div><h1 class="page-title">სიზმრები</h1><div class="subtitle">120 სიმბოლოს ლექსიკონი • მთვარის სიზმრების დღიური</div><div class="gold-dim" style="font-size:11px;margin-top:2px">წყარო: კლასიკური სიზმრების სიმბოლიკის ოფლაინ-კრებული (არ არის გადმოტანილი tragos.ru/sonnik-დან)</div></div></div>
     <div class="tabs">
       <button class="tab-btn ${state.dreamsTab === 'dict' ? 'active' : ''}" data-drt="dict">ლექსიკონი</button>
       <button class="tab-btn ${state.dreamsTab === 'journal' ? 'active' : ''}" data-drt="journal">სიზმრების დღიური</button>

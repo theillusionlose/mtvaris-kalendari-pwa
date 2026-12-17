@@ -576,8 +576,13 @@ export function calcNumerology(y, m, d) {
   let lp = n1;
   while (lp > 9 && lp !== 11 && lp !== 22 && lp !== 33) lp = digitSum(lp);
   const lpDisplay = lp === 11 ? '11/2' : lp === 22 ? '22/4' : lp === 33 ? '33/6' : String(lp);
-  const c2 = counts[2];
-  const psychoTypeId = c2 === 0 ? 'vampir' : c2 === 1 ? 'neutral' : c2 === 2 ? 'donor' : c2 === 3 ? 'light-magician' : 'dark-magician';
+  // Exact tragos.ru/numerology/psychoenergetics formula: single-digit digital root (1..9) of birth date digits
+  let energyRoot = n1;
+  while (energyRoot > 9) energyRoot = digitSum(energyRoot);
+  const psychoTypeId = (energyRoot === 1 || energyRoot === 2) ? 'vampir'
+    : (energyRoot === 3 || energyRoot === 6 || energyRoot === 8) ? 'neutral'
+    : (energyRoot === 5 || energyRoot === 7) ? 'donor'
+    : energyRoot === 9 ? 'light-magician' : 'dark-magician';
   const lines = [
     ['მიზანდასახულობა', '1–4–7', counts[1] + counts[4] + counts[7]],
     ['ოჯახისუნარიანობა', '2–5–8', counts[2] + counts[5] + counts[8]],
@@ -622,41 +627,87 @@ export const RUNE_SYMBOLS = ['ᚠ','ᚢ','ᚦ','ᚨ','ᚱ','ᚲ','ᚷ','ᚹ','�
 export const EASTERN_SYMBOLS = ['🐀','🐂','🐅','🐇','🐉','🐍','🐎','🐐','🐒','🐓','🐕','🐖'];
 const ELEMENTS_KA = ['ხე', 'ცეცხლი', 'მიწა', 'მეტალი', 'წყალი'];
 
+// Exact Chinese New Year transition MMDD dates (1900..2046) verified directly against tragos.ru/horoscopes/eastern
+const CNY_MMDD_1900_2046 = [
+  131, 219, 208, 129, 216, 204, 125, 213, 202, 122,
+  210, 130, 218, 206, 126, 214, 203, 123, 211, 201,
+  220, 208, 128, 216, 205, 224, 213, 202, 123, 210,
+  130, 217, 206, 126, 214, 204, 124, 211, 131, 219,
+  208, 127, 215, 205, 125, 213, 202, 122, 210, 129,
+  217, 206, 127, 214, 203, 124, 212, 131, 218, 208,
+  128, 215, 205, 125, 213, 202, 121, 209, 130, 217,
+  206, 127, 215, 203, 123, 211, 131, 218, 207, 210,
+  216, 205, 125, 213, 202, 220, 209, 129, 217, 206,
+  127, 215, 204, 123, 210, 131, 219, 207, 128, 216,
+  205, 124, 212, 201, 122, 209, 129, 218, 207, 126,
+  214, 203, 123, 210, 131, 219, 208, 128, 216, 205,
+  125, 212, 201, 122, 210, 129, 217, 206, 126, 213,
+  203, 123, 211, 131, 219, 208, 128, 215, 204, 124,
+  212, 201, 122, 210, 130, 217, 206
+];
+
+const RUNES_404_ERROR = 'წყაროზე (tragos.ru/horoscopes/runes) ამ თარიღისთვის ჩანაწერი არ არსებობს — საიტი აბრუნებს შეცდომას: 404. Страница не найдена (სასაზღვრო თარიღის ხარვეზი საიტზე).';
+const DRUID_404_ERROR = 'წყაროზე (tragos.ru/horoscopes/druid) ამ თარიღისთვის ჩანაწერი არ არსებობს — საიტი აბრუნებს შეცდომას: 404. Страница не найдена (სასაზღვრო თარიღის ხარვეზი საიტზე).';
+const EASTERN_LIMIT_ERROR = 'წყაროზე (tragos.ru/horoscopes/eastern) 1900 წლის 31 იანვრამდე თარიღებისთვის ჩანაწერი არ არსებობს — საიტი ცარიელ შედეგს აბრუნებს.';
+const MAYAN_LIMIT_ERROR = 'წყაროზე (tragos.ru/horoscopes/mayan) მაიას ჰოროსკოპი ხელმისაწვდომია 1930 წლიდან — 1930-მდე თარიღებისთვის საიტი შედეგს არ აბრუნებს.';
+
 export function calcHoroscopes(y, m, d) {
-  const ey = (m === 1 || (m === 2 && d < 4)) ? y - 1 : y;
-  const easternIndex = (((ey - 1984) % 12) + 12) % 12;
-  const easternElementKa = ELEMENTS_KA[Math.floor(((((ey - 1984) % 10) + 10) % 10) / 2)];
   const md = m * 100 + d;
   const inR = (a, b) => md >= a && md <= b;
-  const druidSlug =
-    md === 321 ? 'dub' : md === 624 ? 'beryoza' : md === 923 ? 'maslina' : md === 1222 ? 'buk' :
-    (inR(1223,1231)||md===101||inR(625,704)) ? 'yablonya' :
-    (inR(102,111)||inR(705,714)) ? 'pixta' : (inR(112,124)||inR(715,725)) ? 'vyaz' :
-    (inR(125,203)||inR(726,804)) ? 'kiparis' : (inR(204,208)||inR(501,514)||inR(805,813)) ? 'topol' :
-    (inR(209,218)||inR(814,823)) ? 'kartas' : (inR(219,229)||inR(824,902)) ? 'sosna' :
-    (inR(301,310)||inR(903,912)) ? 'iva' : (inR(311,320)||inR(913,922)) ? 'lipa' :
-    (inR(322,331)||inR(924,1003)) ? 'oreshnik' : (inR(401,410)||inR(1004,1013)) ? 'ryabina' :
-    (inR(411,420)||inR(1014,1023)) ? 'klyon' : (inR(421,430)||inR(1024,1102)) ? 'orex' :
-    (inR(515,524)||inR(1112,1121)) ? 'kashtan' : (inR(525,603)||inR(1122,1201)) ? 'yasen' :
-    (inR(604,613)||inR(1202,1211)) ? 'grab' : (inR(614,623)||inR(1212,1221)) ? 'inzhir' : 'zhasmin';
 
-  const daysDiff = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2000, 0, 1)) / 86400000);
-  const mayanOffset = ((daysDiff % 20) + 20) % 20;
+  let ey = null;
+  if (y >= 1900 && y <= 2046 && !(y === 1900 && md < CNY_MMDD_1900_2046[0])) {
+    ey = md < CNY_MMDD_1900_2046[y - 1900] ? y - 1 : y;
+  }
+  const easternIndex = ey !== null ? (((ey - 1984) % 12) + 12) % 12 : null;
+  const easternElementKa = ey !== null ? ELEMENTS_KA[Math.floor(((((ey - 1984) % 10) + 10) % 10) / 2)] : null;
+  const easternErrorKa = ey === null ? EASTERN_LIMIT_ERROR : null;
+
+  const druidSlug =
+    (inR(102,110) || inR(705,713)) ? 'pixta' :
+    (inR(112,123) || inR(715,724)) ? 'vyaz' :
+    (inR(125,202) || inR(726,803)) ? 'kiparis' :
+    (inR(204,207) || inR(805,812)) ? 'topol' :
+    (inR(209,217) || inR(814,822)) ? 'kartas' :
+    (inR(219,228) || inR(824,901)) ? 'sosna' :
+    (inR(301,309) || inR(903,912)) ? 'iva' :
+    (inR(311,319) || inR(913,922)) ? 'lipa' :
+    (inR(322,330) || inR(924,1002)) ? 'oreshnik' :
+    (inR(401,409) || inR(1004,1012)) ? 'ryabina' :
+    (inR(411,419) || inR(1014,1022)) ? 'klyon' :
+    (inR(421,429) || inR(1024,1101)) ? 'orex' :
+    (inR(501,513) || inR(1103,1110)) ? 'zhasmin' :
+    (inR(515,523) || inR(1112,1120)) ? 'kashtan' :
+    (inR(525,602) || inR(1122,1130)) ? 'yasen' :
+    (inR(604,612) || inR(1202,1210)) ? 'grab' :
+    (inR(614,622) || inR(1212,1219)) ? 'inzhir' :
+    md === 1221 ? 'buk' :
+    (inR(625,703) || inR(1223,1230)) ? 'yablonya' : null;
+  const druidErrorKa = druidSlug === null ? DRUID_404_ERROR : null;
+
+  let mayanOffset = null;
+  if (y >= 1930) {
+    const daysDiff = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2000, 0, 1)) / 86400000);
+    mayanOffset = ((daysDiff % 20) + 20) % 20;
+  }
+  const mayanErrorKa = mayanOffset === null ? MAYAN_LIMIT_ERROR : null;
 
   const runeRanges = [
-    [323,405],[406,420],[421,505],[506,520],[521,605],[606,620],[621,706],[707,722],
-    [723,807],[808,822],[823,907],[908,922],[923,1007],[1008,1022],[1023,1106],[1107,1121],
-    [1122,1206],[1207,1221],[1222,1231],[106,120],[121,204],[205,219],[220,307],[308,322]
+    [323,404,0],[406,420,1],[422,505,2],[507,520,3],[522,605,4],[607,621,5],[623,706,6],[708,722,7],
+    [724,807,8],[809,822,9],[824,907,10],[909,922,11],[924,1007,12],[1009,1022,13],[1024,1106,14],[1108,1121,15],
+    [1123,1206,16],[1208,1221,17],[1223,1231,18],[101,106,18],[107,120,19],[122,204,20],[206,219,21],[221,304,22],[306,321,23]
   ];
-  let runeIndex = 18; // Jan 1..5 is also 18 (Ehwaz)
-  for (let i = 0; i < runeRanges.length; i++) {
-    if (inR(runeRanges[i][0], runeRanges[i][1])) { runeIndex = i; break; }
+  let runeIndex = null;
+  for (const [a, b, idx] of runeRanges) {
+    if (inR(a, b)) { runeIndex = idx; break; }
   }
+  const runeSymbol = runeIndex !== null ? RUNE_SYMBOLS[runeIndex] : null;
+  const runeErrorKa = runeIndex === null ? RUNES_404_ERROR : null;
 
   const taroRanges = [
-    [321,330],[331,409],[410,420],[421,430],[501,510],[511,520],[521,531],[601,610],[611,621],
-    [622,701],[702,711],[712,722],[723,801],[802,811],[812,822],[823,901],[902,911],[912,922],
-    [923,1002],[1003,1012],[1013,1023],[1024,1102],[1103,1112],[1113,1122],[1123,1202],[1203,1212],[1213,1221],
+    [321,330],[331,410],[411,420],[421,430],[501,510],[511,521],[522,531],[601,610],[611,621],
+    [622,701],[702,711],[712,722],[723,801],[802,812],[813,823],[824,902],[903,912],[913,923],
+    [924,1002],[1003,1012],[1013,1023],[1024,1101],[1102,1112],[1113,1122],[1123,1202],[1203,1212],[1213,1221],
     [1222,1231],[101,110],[111,120],[121,130],[131,209],[210,219],[220,229],[301,310],[311,320]
   ];
   let taroIndex = 35;
@@ -664,7 +715,13 @@ export function calcHoroscopes(y, m, d) {
     if (inR(taroRanges[i][0], taroRanges[i][1])) { taroIndex = i; break; }
   }
 
-  return { easternIndex, easternElementKa, druidSlug, mayanOffset, runeIndex, runeSymbol: RUNE_SYMBOLS[runeIndex], taroIndex };
+  return {
+    easternIndex, easternElementKa, easternErrorKa,
+    druidSlug, druidErrorKa,
+    mayanOffset, mayanErrorKa,
+    runeIndex, runeSymbol, runeErrorKa,
+    taroIndex
+  };
 }
 
 // ==================== LOVE / DESTINY CARDS ====================
