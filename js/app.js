@@ -6,7 +6,7 @@ import {
   clearAstroCaches, computeLunarMonth, computeLunarDay,
   haircutRating, gardenRating,
   computePlanetarySchedule, getCurrentPlanetarySlot, computeAstroEvents,
-  calcNumerology, calcCompatibility, calcHoroscopes,
+  calcNumerology, calcCompatibility, calcDestinyWillGraph, calcHoroscopes,
   calcLoveYearly, calcLoveRelationship, isRedSuit, moonPhaseSvg
 } from './engines.js';
 
@@ -504,12 +504,57 @@ async function renderCalendar() {
   contentEl.querySelectorAll('[data-retro]').forEach((el) => { el.onclick = () => { const id = el.dataset.retro; state.expandedRetro = state.expandedRetro === id ? null : id; render(); }; });
 }
 
+function renderDestinyWillSvg(g) {
+  const W = 360, H = 220, padL = 24, padR = 12, padT = 12, padB = 34;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const xAt = (age) => (padL + (age / 96) * plotW).toFixed(1);
+  const yAt = (val) => (padT + plotH - (val / 9) * plotH).toFixed(1);
+
+  let grid = '';
+  for (let v = 0; v <= 9; v++) {
+    const yy = yAt(v);
+    grid += `<line x1="${padL}" y1="${yy}" x2="${padL + plotW}" y2="${yy}" stroke="${v === 0 ? 'rgba(241,245,255,0.35)' : '#263459'}" stroke-width="${v === 0 ? 1.2 : 0.8}" />`;
+    grid += `<text x="${padL - 6}" y="${(+yy + 3.5).toFixed(1)}" text-anchor="end" fill="#99A7C9" font-size="10">${v}</text>`;
+  }
+  for (let i = 0; i <= 8; i++) {
+    const age = i * 12;
+    const xx = xAt(age);
+    grid += `<line x1="${xx}" y1="${padT}" x2="${xx}" y2="${padT + plotH}" stroke="${i === 0 ? 'rgba(241,245,255,0.35)' : '#263459'}" stroke-width="${i === 0 ? 1.2 : 0.8}" />`;
+    grid += `<text x="${xx}" y="${padT + plotH + 13}" text-anchor="middle" fill="#F1F5FF" font-size="10">${age}</text>`;
+    grid += `<text x="${xx}" y="${padT + plotH + 25}" text-anchor="middle" fill="#99A7C9" font-size="8.5">${g.birthYear + age}</text>`;
+  }
+
+  const dPts = g.destinyPoints.map((v, i) => `${xAt(i * 12)},${yAt(v)}`).join(' ');
+  const wPts = g.willPoints.map((v, i) => `${xAt(i * 12)},${yAt(v)}`).join(' ');
+  const curLine = g.currentAgeYears !== null
+    ? `<line x1="${xAt(g.currentAgeYears)}" y1="${padT}" x2="${xAt(g.currentAgeYears)}" y2="${padT + plotH}" stroke="#F2CE82" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.8" />
+       <circle cx="${xAt(g.currentAgeYears)}" cy="${padT + 3}" r="3" fill="#F2CE82" />` : '';
+
+  const vDots = g.destinyPoints.map((v, i) =>
+    `<circle cx="${xAt(i * 12)}" cy="${yAt(v)}" r="2.6" fill="#E68383" />` +
+    `<circle cx="${xAt(i * 12)}" cy="${yAt(g.willPoints[i])}" r="2.6" fill="#7B93F5" />`
+  ).join('');
+
+  const gDots = g.importantDates.map((pt) =>
+    `<circle cx="${xAt(pt.ageYears)}" cy="${yAt(pt.value)}" r="5.5" fill="#131B31" />` +
+    `<circle cx="${xAt(pt.ageYears)}" cy="${yAt(pt.value)}" r="4.2" fill="#5DD39E" />`
+  ).join('');
+
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin-top:8px">
+    ${grid}${curLine}
+    <polyline fill="none" stroke="#E68383" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="${dPts}" />
+    <polyline fill="none" stroke="#7B93F5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="${wPts}" />
+    ${vDots}${gDots}
+  </svg>`;
+}
+
 // ==================== 2. NUMEROLOGY TAB ====================
 async function renderNumerology() {
   const core = await loadJson('numerology_core_ka.json');
   const pyth = await loadJson('pythagoras_ka.json');
   const profiles = Storage.getProfiles();
   const defId = Storage.getDefaultProfileId();
+  const now = getNowInCity(state.city);
 
   const profilesHtml = profiles.length ? `
     <div class="chips">
@@ -527,6 +572,7 @@ async function renderNumerology() {
   let body = '';
   if (state.numTab === 'personal') {
     const p = calcNumerology(state.birth1.y, state.birth1.m, state.birth1.d);
+    const dw = calcDestinyWillGraph(state.birth1.y, state.birth1.m, state.birth1.d, now);
     const lp = core.lifePath[p.lifePathKey];
     const psy = core.psychoTypes[p.psychoTypeId];
     const cellKey = String(Math.min(4, p.counts[state.selCell] || 0));
@@ -585,6 +631,22 @@ async function renderNumerology() {
             </div>
             <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(8, l.strength * 17))}%;background:${l.strength >= 4 ? 'var(--green)' : l.strength >= 2 ? 'var(--gold)' : 'var(--muted)'}"></div></div>
           </div>`).join('')}
+      </div>
+
+      <div class="card">
+        <div class="gold bold" style="font-size:15.5px">ბედისა და ნებისყოფის გრაფიკი</div>
+        <div class="muted" style="font-size:11.5px;margin-top:2px">ბედის კოდი: ${dw.destinyCode} • ნებისყოფის კოდი: ${dw.willCode}</div>
+        <div class="row" style="flex-wrap:wrap;gap:12px;margin-top:8px;font-size:11.5px">
+          <span class="row" style="gap:5px"><span class="dot" style="background:var(--coral)"></span>ბედი</span>
+          <span class="row" style="gap:5px"><span class="dot" style="background:var(--blue)"></span>ნებისყოფა</span>
+          ${!dw.allCoincide && dw.importantDates.length ? '<span class="row" style="gap:5px"><span class="dot" style="background:var(--green)"></span>მნიშვნელოვანი თარიღები</span>' : ''}
+          ${dw.currentAgeYears !== null ? `<span class="row" style="gap:5px"><span class="dot" style="background:var(--gold)"></span>ახლა (${Math.floor(dw.currentAgeYears)} წ.)</span>` : ''}
+        </div>
+        ${renderDestinyWillSvg(dw)}
+        <div style="font-size:13px;line-height:1.45;margin-top:10px">${esc(dw.currentSummaryKa)}</div>
+        ${dw.importantDates.length ? `<div class="green" style="font-size:12px;line-height:1.45;margin-top:8px">მნიშვნელოვანი თარიღები: ${dw.importantDates.map((pt) => `${pad2(pt.date.d)}.${pad2(pt.date.m)}.${pt.date.y} (${pt.roundedAge} წ.)`).join(' • ')}</div>` : ''}
+        <div class="divider"></div>
+        <div class="gold-dim" style="font-size:11px">წყარო: ნატალია სიდოროვას მეთოდი «იდეალი» / Quick Numerology 69 (numero69.ru) — არ არის tragos.ru-ს ნაწილი</div>
       </div>
 
       ${lp ? `<div class="card"><div class="gold bold" style="font-size:15.5px;margin-bottom:6px">ბედის რიცხვი: ${esc(lp.title)}</div><div class="prose">${esc(lp.text)}</div></div>` : ''}

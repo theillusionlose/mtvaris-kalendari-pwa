@@ -622,6 +622,90 @@ export function calcCompatibility(d1, d2) {
   return { overall, verdict, dims };
 }
 
+function addYearsUtc(y, m, d, years) {
+  const ny = y + years;
+  const maxD = daysInMonth(ny, m);
+  return { y: ny, m, d: Math.min(d, maxD) };
+}
+
+function addDaysUtc(y, m, d, days) {
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return { y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
+}
+
+export function calcDestinyWillGraph(y, m, d, nowObj) {
+  const destinyDdmm = d * 100 + m;
+  const destinyCode = String(destinyDdmm * y).padStart(7, '0');
+  const destinyPoints = Array.from({ length: 9 }, (_, i) => +destinyCode[i % 7]);
+
+  const willDdmm = +`${pad2(d)}${pad2(m)}`.replace(/0/g, '1');
+  const willYear = +String(y).padStart(4, '0').replace(/0/g, '1');
+  const willCode = String(willDdmm * willYear).padStart(7, '0');
+  const willPoints = Array.from({ length: 9 }, (_, i) => +willCode[i % 7]);
+
+  const allCoincide = destinyCode === willCode;
+  const importantDates = [];
+
+  if (!allCoincide) {
+    for (let i = 0; i < 8; i++) {
+      const dA = destinyPoints[i], wA = willPoints[i];
+      const dB = destinyPoints[i + 1], wB = willPoints[i + 1];
+
+      if (dA === wA && (i === 0 || destinyPoints[i - 1] !== willPoints[i - 1] || dB !== wB)) {
+        const age = i * 12;
+        importantDates.push({ ageYears: age, value: dA, date: addYearsUtc(y, m, d, age), roundedAge: age });
+      }
+
+      const diffA = dA - wA, diffB = dB - wB;
+      if ((diffA > 0 && diffB < 0) || (diffA < 0 && diffB > 0)) {
+        const t = diffA / (diffA - diffB);
+        const age = i * 12 + t * 12;
+        const val = dA + t * (dB - dA);
+        importantDates.push({
+          ageYears: age,
+          value: val,
+          date: addDaysUtc(y, m, d, Math.round(age * 365.2425)),
+          roundedAge: Math.round(age)
+        });
+      }
+    }
+    if (destinyPoints[8] === willPoints[8] && destinyPoints[7] !== willPoints[7]) {
+      importantDates.push({ ageYears: 96, value: destinyPoints[8], date: addYearsUtc(y, m, d, 96), roundedAge: 96 });
+    }
+  }
+
+  let currentAgeYears = null, currentDestiny = null, currentWill = null;
+  if (nowObj) {
+    const diffDays = Math.round((Date.UTC(nowObj.year, nowObj.month - 1, nowObj.day) - Date.UTC(y, m - 1, d)) / 86400000);
+    const rawAge = diffDays / 365.2425;
+    if (rawAge >= 0 && rawAge <= 96) {
+      currentAgeYears = rawAge;
+      const seg = Math.max(0, Math.min(7, Math.floor(rawAge / 12)));
+      const t = Math.max(0, Math.min(1, (rawAge - seg * 12) / 12));
+      currentDestiny = destinyPoints[seg] + t * (destinyPoints[seg + 1] - destinyPoints[seg]);
+      currentWill = willPoints[seg] + t * (willPoints[seg + 1] - willPoints[seg]);
+    }
+  }
+
+  let currentSummaryKa = '';
+  if (allCoincide) {
+    currentSummaryKa = 'დაბადების თარიღში ნული არ ფიგურირებს — ბედისა და ნებისყოფის ხაზები მთელი ცხოვრების განმავლობაში ერთმანეთს ემთხვევა.';
+  } else if (currentAgeYears === null) {
+    currentSummaryKa = 'მიმდინარე პერიოდი: აირჩიე თარიღი 0–96 წლის დიაპაზონში მიმდინარე ეტაპის სანახავად.';
+  } else if (Math.abs(currentDestiny - currentWill) < 0.35) {
+    currentSummaryKa = `ახლა (${Math.floor(currentAgeYears)} წ.) ბედი და ნებისყოფა თანხვედრაშია — გარდამტეხი, მნიშვნელოვანი ეტაპია.`;
+  } else if (currentWill > currentDestiny) {
+    currentSummaryKa = `ახლა (${Math.floor(currentAgeYears)} წ.) ნებისყოფის ხაზი სჭარბობს (${currentWill.toFixed(1)} vs ${currentDestiny.toFixed(1)}) — წარმატება პირად ინიციატივასა და აქტიურ მოქმედებაზეა დამოკიდებული.`;
+  } else {
+    currentSummaryKa = `ახლა (${Math.floor(currentAgeYears)} წ.) ბედის ხაზი სჭარბობს (${currentDestiny.toFixed(1)} vs ${currentWill.toFixed(1)}) — გარე გარემოებები და ცხოვრებისეული ნაკადი უფრო ძლიერად მოქმედებს.`;
+  }
+
+  return {
+    birthYear: y, destinyCode, willCode, destinyPoints, willPoints,
+    allCoincide, importantDates, currentAgeYears, currentDestiny, currentWill, currentSummaryKa
+  };
+}
+
 // ==================== 5-IN-1 HOROSCOPES ====================
 export const RUNE_SYMBOLS = ['ᚠ','ᚢ','ᚦ','ᚨ','ᚱ','ᚲ','ᚷ','ᚹ','ᚺ','ᚾ','ᛁ','ᛃ','ᛇ','ᛈ','ᛉ','ᛊ','ᛏ','ᛒ','ᛖ','ᛗ','ᛚ','ᛜ','ᛟ','ᛞ'];
 export const EASTERN_SYMBOLS = ['🐀','🐂','🐅','🐇','🐉','🐍','🐎','🐐','🐒','🐓','🐕','🐖'];
