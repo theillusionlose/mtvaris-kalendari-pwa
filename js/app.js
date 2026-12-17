@@ -48,6 +48,7 @@ const state = {
   })(),
   birth2: { y: 1992, m: 8, d: 22 },
   selCell: 1,
+  dwGuideOpen: false,
   // Horoscopes
   horoTopTab: 'five', // five | lovecards
   horoSys: 'eastern',
@@ -574,6 +575,27 @@ async function renderNumerology() {
     const p = calcNumerology(state.birth1.y, state.birth1.m, state.birth1.d);
     const dw = calcDestinyWillGraph(state.birth1.y, state.birth1.m, state.birth1.d, now);
     const lp = core.lifePath[p.lifePathKey];
+    const dwPeriodsHtml = state.dwGuideOpen ? Array.from({ length: 8 }, (_, i) => {
+      const ageA = i * 12, ageB = (i + 1) * 12;
+      const dA = dw.destinyPoints[i], dB = dw.destinyPoints[i + 1];
+      const wA = dw.willPoints[i], wB = dw.willPoints[i + 1];
+      const isCur = dw.currentAgeYears !== null && dw.currentAgeYears >= ageA && dw.currentAgeYears < ageB;
+      const avgD = (dA + dB) / 2, avgW = (wA + wB) / 2;
+      const domText = (dA === wA && dB === wB) ? 'ბედისწერა და ნება თანხვედრაშია'
+        : avgW > avgD ? 'ნება სჭარბობს — წარმატება პირად ძალისხმევაზეა'
+        : 'ბედისწერა სჭარბობს — გარე გარემოებები წამყვანია';
+      const hasZero = dA === 0 || dB === 0 || wA === 0 || wB === 0;
+      const trend = (avgW + avgD > (dA + wA) + 0.4) ? '↗ აღმავალი'
+        : (avgW + avgD < (dA + wA) - 0.4) ? '↘ დაღმავალი' : '→ სტაბილური';
+      return `<div style="padding:9px 10px;border-radius:10px;margin-bottom:6px;background:${isCur ? 'rgba(242,206,130,0.14)' : 'var(--surface-elev)'};border:1px solid ${isCur ? 'rgba(242,206,130,0.55)' : 'var(--border)'}">
+        <div class="row-between" style="font-size:12.5px">
+          <span class="bold ${isCur ? 'gold' : ''}">${dw.birthYear + ageA}–${dw.birthYear + ageB} (${ageA}–${ageB} წ.)${isCur ? ' • ახლა' : ''}</span>
+          <span class="muted" style="font-size:11.5px">${trend}</span>
+        </div>
+        <div style="font-size:12px;margin-top:3px;opacity:0.88">ბედისწერა: ${dA} → ${dB} • ნება: ${wA} → ${wB}</div>
+        <div style="font-size:11.5px;margin-top:2px;color:${hasZero ? 'var(--amber)' : 'var(--muted)'}">${domText}${hasZero ? ' • ⚠ 0-წერტილი (სიფრთხილე მკვეთრ ცვლილებებთან)' : ''}</div>
+      </div>`;
+    }).join('') : '';
     const psy = core.psychoTypes[p.psychoTypeId];
     const cellKey = String(Math.min(4, p.counts[state.selCell] || 0));
     const cellText = pyth[String(state.selCell)]?.[cellKey] || '';
@@ -645,6 +667,31 @@ async function renderNumerology() {
         ${renderDestinyWillSvg(dw)}
         <div style="font-size:13px;line-height:1.45;margin-top:10px">${esc(dw.currentSummaryKa)}</div>
         ${dw.importantDates.length ? `<div class="green" style="font-size:12px;line-height:1.45;margin-top:8px">მნიშვნელოვანი თარიღები: ${dw.importantDates.map((pt) => `${pad2(pt.date.d)}.${pad2(pt.date.m)}.${pt.date.y} (${pt.roundedAge} წ.)`).join(' • ')}</div>` : ''}
+        <div class="divider"></div>
+        <div class="row-between clickable" id="btn-dw-guide" style="padding:4px 0">
+          <span class="gold bold" style="font-size:13.5px">გრაფიკის სრული განმარტება</span>
+          <span class="gold">${state.dwGuideOpen ? '▴' : '▾'}</span>
+        </div>
+        ${state.dwGuideOpen ? `
+          <div style="margin-top:8px">
+            <div class="gold bold" style="font-size:13.5px;margin-bottom:8px">შენი 12-წლიანი ეტაპები</div>
+            ${dwPeriodsHtml}
+            <div class="divider"></div>
+            <div class="gold bold" style="font-size:13px;margin-bottom:3px">1. ორი ხაზის მნიშვნელობა</div>
+            <div class="prose" style="font-size:12.5px;margin-bottom:10px">• ბედისწერა (წითელი) — გარე გარემოებები და მოვლენათა ბუნებრივი ნაკადი. როცა ბედისწერის ხაზი ნებაზე მაღლაა, უმჯობესია მოვლენებს არ ეწინააღმდეგო და მიჰყვე ნაკადს.
+• ნება (ლურჯი) — პირადი ინიციატივა, არჩევანი და ძალისხმევა. როცა ნება ბედისწერაზე მაღლაა, შედეგი პირდაპირ შენს აქტიურობაზეა დამოკიდებული — პასიურობით შანსები იკარგება.
+• სრული თანხვედრა (როცა თარიღში 0 არ არის) — მკაფიო, წინასწარ განსაზღვრული ცხოვრებისეული გზა ნაკლები მერყეობით.</div>
+            <div class="gold bold" style="font-size:13px;margin-bottom:3px">2. ციფრების დონეები (0–9)</div>
+            <div class="prose" style="font-size:12.5px;margin-bottom:10px">• 0 (ნულოვანი წერტილი) — მინიმალური ენერგიისა და გადატვირთვის ზონა. არ არის რეკომენდებული მკვეთრი ცვლილებები (საქმის სრული შეცვლა, გადასვლა, რადიკალური ნაბიჯები); სჯობს დასვენება და რესურსების დაზოგვა.
+• 1–3 (დაბალი დონე) — მშვიდი, შინაგანი დაგროვების, სწავლისა და მოთმინების ეტაპი.
+• 4–6 (საშუალო დონე) — სტაბილური, დაბალანსებული ენერგია და თანმიმდევრული განვითარება.
+• 7–9 (მაღალი / პიკური დონე) — მაქსიმალური ძალის, კარიერული და მასშტაბური შესაძლებლობების პერიოდი.</div>
+            <div class="gold bold" style="font-size:13px;margin-bottom:3px">3. აღმავალი და დაღმავალი ეტაპები</div>
+            <div class="prose" style="font-size:12.5px;margin-bottom:10px">• აღმავალი (↗) — ზრდის, გაფართოებისა და ახალი წამოწყებების დრო.
+• დაღმავალი (↘) — მიღწეულის გამყარების, შედეგების შეჯამებისა და ძალების გონივრულად განაწილების დრო.</div>
+            <div class="gold bold" style="font-size:13px;margin-bottom:3px">4. მწვანე წერტილები (გადაკვეთა)</div>
+            <div class="prose" style="font-size:12.5px;margin-bottom:6px">გარდამტეხი მომენტებია, როცა შინაგანი სურვილი („მინდა“) და გარე აუცილებლობა („საჭიროა“) ერთმანეთს ხვდება. სიდოროვას სკოლის წესით, გადაკვეთის თარიღამდე ~3 თვით ადრე და 3 თვის შემდეგ მოერიდე იმპულსურ, რადიკალურ გადაწყვეტილებებს.</div>
+          </div>` : ''}
         <div class="divider"></div>
         <div class="gold-dim" style="font-size:11px">წყარო: ნატალია სიდოროვას მეთოდი «იდეალი» / Quick Numerology 69 (numero69.ru) — არ არის tragos.ru-ს ნაწილი</div>
       </div>
@@ -723,6 +770,8 @@ async function renderNumerology() {
 
   const saveBtn = document.getElementById('btn-save-prof');
   if (saveBtn) saveBtn.onclick = () => openSaveProfileModal(state.birth1);
+  const dwGuideBtn = document.getElementById('btn-dw-guide');
+  if (dwGuideBtn) dwGuideBtn.onclick = () => { state.dwGuideOpen = !state.dwGuideOpen; render(); };
 }
 
 // ==================== 3. HOROSCOPES & LOVE CARDS TAB ====================
