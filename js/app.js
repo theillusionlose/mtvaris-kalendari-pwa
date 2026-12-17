@@ -6,7 +6,8 @@ import {
   clearAstroCaches, computeLunarMonth, computeLunarDay,
   haircutRating, gardenRating,
   computePlanetarySchedule, getCurrentPlanetarySlot, computeAstroEvents,
-  calcNumerology, calcCompatibility, calcDestinyWillGraph, calcHoroscopes,
+  calcNumerology, calcCompatibility, calcDestinyWillGraph,
+  calcDestinyMatrix, calcDestinyMatrixCompat, calcHoroscopes,
   calcLoveYearly, calcLoveRelationship, isRedSuit, moonPhaseSvg
 } from './engines.js';
 
@@ -40,7 +41,7 @@ const state = {
   expandedHour: null,
   expandedRetro: null,
   // Numerology
-  numTab: 'personal', // personal | compat
+  numTab: 'personal', // personal | compat | matrix
   birth1: (() => {
     const p = Storage.getDefaultProfile();
     if (p) { const [y, m, d] = p.birthDate.split('-').map(Number); return { y, m, d }; }
@@ -49,6 +50,11 @@ const state = {
   birth2: { y: 1992, m: 8, d: 22 },
   selCell: 1,
   dwGuideOpen: false,
+  dmMode: 'personal', // personal | compat
+  dmSelectedNode: 'E',
+  dmFullArcana: false,
+  dmSelectedChakra: null,
+  dmOpenSections: { tail: true, channel: true, lineage: false, purpose: true, chakras: true, ages: false },
   // Horoscopes
   horoTopTab: 'five', // five | lovecards
   horoSys: 'eastern',
@@ -549,6 +555,90 @@ function renderDestinyWillSvg(g) {
   </svg>`;
 }
 
+const DM_C = {
+  sahasrara: '#9B6BFF',
+  ajna: '#6C8CFF',
+  vishuddha: '#4FC3F7',
+  anahata: '#4ADE80',
+  manipura: '#F2CE82',
+  svadhisthana: '#FB923C',
+  muladhara: '#F87171',
+  ancestral: '#28375E'
+};
+
+const DM_CHAKRA_COLORS = {
+  7: DM_C.sahasrara, 6: DM_C.ajna, 5: DM_C.vishuddha, 4: DM_C.anahata,
+  3: DM_C.manipura, 2: DM_C.svadhisthana, 1: DM_C.muladhara
+};
+
+const DM_NODES = [
+  ['A', 0.085, 0.500, 15.5, DM_C.sahasrara, '#F1F5FF', '#090E1C'],
+  ['B', 0.500, 0.085, 15.5, DM_C.sahasrara, '#F1F5FF', '#090E1C'],
+  ['C', 0.915, 0.500, 15.5, DM_C.muladhara, '#F1F5FF', '#090E1C'],
+  ['D', 0.500, 0.915, 15.5, DM_C.muladhara, '#F1F5FF', '#090E1C'],
+  ['E', 0.500, 0.500, 17.5, DM_C.manipura, '#F1F5FF', '#090E1C'],
+  ['F', 0.206, 0.206, 13.5, DM_C.ancestral, 'rgba(242,206,130,0.75)', '#F1F5FF'],
+  ['G', 0.794, 0.206, 13.5, DM_C.ancestral, 'rgba(242,206,130,0.75)', '#F1F5FF'],
+  ['H', 0.794, 0.794, 13.5, DM_C.ancestral, 'rgba(242,206,130,0.75)', '#F1F5FF'],
+  ['I', 0.206, 0.794, 13.5, DM_C.ancestral, 'rgba(242,206,130,0.75)', '#F1F5FF'],
+  ['A1', 0.175, 0.500, 11.5, DM_C.ajna, 'rgba(241,245,255,0.7)', '#090E1C'],
+  ['A2', 0.275, 0.500, 11.5, DM_C.vishuddha, 'rgba(241,245,255,0.7)', '#090E1C'],
+  ['A3', 0.385, 0.500, 10.5, DM_C.anahata, 'rgba(241,245,255,0.7)', '#090E1C'],
+  ['B1', 0.500, 0.175, 11.5, DM_C.ajna, 'rgba(241,245,255,0.7)', '#090E1C'],
+  ['B2', 0.500, 0.275, 11.5, DM_C.vishuddha, 'rgba(241,245,255,0.7)', '#090E1C'],
+  ['B3', 0.500, 0.385, 10.5, DM_C.anahata, 'rgba(241,245,255,0.7)', '#090E1C'],
+  ['C1', 0.825, 0.500, 11.5, '#1B2644', DM_C.muladhara, '#F1F5FF'],
+  ['C2', 0.725, 0.500, 12.0, DM_C.svadhisthana, 'rgba(241,245,255,0.75)', '#090E1C'],
+  ['D1', 0.500, 0.825, 11.5, '#1B2644', DM_C.muladhara, '#F1F5FF'],
+  ['D2', 0.500, 0.725, 12.0, DM_C.svadhisthana, 'rgba(241,245,255,0.75)', '#090E1C'],
+  ['lovePoint', 0.556, 0.669, 10.0, '#E68383', '#F1F5FF', '#090E1C', '♥'],
+  ['junction', 0.6125, 0.6125, 10.0, '#D9B66C', '#F1F5FF', '#090E1C'],
+  ['moneyPoint', 0.669, 0.556, 10.0, '#5DD39E', '#F1F5FF', '#090E1C', '$'],
+  ['F1', 0.265, 0.265, 9.5, DM_C.ancestral, '#99A7C9', '#F1F5FF'],
+  ['F2', 0.318, 0.318, 9.5, DM_C.ancestral, '#99A7C9', '#F1F5FF'],
+  ['G1', 0.735, 0.265, 9.5, DM_C.ancestral, '#99A7C9', '#F1F5FF'],
+  ['G2', 0.682, 0.318, 9.5, DM_C.ancestral, '#99A7C9', '#F1F5FF'],
+  ['H1', 0.735, 0.735, 9.5, DM_C.ancestral, '#99A7C9', '#F1F5FF'],
+  ['H2', 0.682, 0.682, 9.5, DM_C.ancestral, '#99A7C9', '#F1F5FF'],
+  ['I1', 0.265, 0.735, 9.5, DM_C.ancestral, '#99A7C9', '#F1F5FF'],
+  ['I2', 0.318, 0.682, 9.5, DM_C.ancestral, '#99A7C9', '#F1F5FF']
+];
+
+function renderDestinyMatrixSvg(dm, selectedId) {
+  const S = 360;
+  const x = (nx) => (nx * S).toFixed(1);
+  const y = (ny) => (ny * S).toFixed(1);
+  const agesHtml = dm.isCompat ? '' : [
+    [0.03, 0.505, '0 წ.'], [0.16, 0.16, '10'], [0.50, 0.034, '20'], [0.84, 0.16, '30'],
+    [0.968, 0.505, '40'], [0.84, 0.86, '50'], [0.50, 0.98, '60'], [0.16, 0.86, '70']
+  ].map(([ax, ay, lbl]) => `<text x="${x(ax)}" y="${y(ay)}" text-anchor="middle" fill="#99A7C9" font-size="9.5">${lbl}</text>`).join('');
+
+  const nodesHtml = DM_NODES.map(([id, nx, ny, r, fill, stroke, tc, badge]) => {
+    const cx = x(nx), cy = y(ny);
+    const val = dm.nodes[id] ?? 0;
+    const sel = id === selectedId;
+    const fSize = (r * 0.92).toFixed(1);
+    return `<g class="clickable" data-dm-node="${id}" style="cursor:pointer">
+      ${sel ? `<circle cx="${cx}" cy="${cy}" r="${(r + 5).toFixed(1)}" fill="rgba(242,206,130,0.28)" stroke="#F2CE82" stroke-width="2" />` : ''}
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" stroke="${sel ? '#F2CE82' : stroke}" stroke-width="${sel ? 2 : 1.2}" />
+      <text x="${cx}" y="${(+cy + r * 0.34).toFixed(1)}" text-anchor="middle" fill="${tc}" font-size="${fSize}" font-weight="700">${val}</text>
+      ${badge ? `<text x="${cx}" y="${(+cy - r - 3).toFixed(1)}" text-anchor="middle" fill="#F2CE82" font-size="9.5">${badge}</text>` : ''}
+    </g>`;
+  }).join('');
+
+  return `<svg viewBox="0 0 ${S} ${S}" style="width:100%;max-width:380px;height:auto;display:block;margin:8px auto 0;user-select:none">
+    <circle cx="180" cy="180" r="${(S * 0.415).toFixed(1)}" fill="none" stroke="rgba(38,52,89,0.75)" stroke-width="1" />
+    <polygon points="${x(0.206)},${y(0.206)} ${x(0.794)},${y(0.206)} ${x(0.794)},${y(0.794)} ${x(0.206)},${y(0.794)}" fill="none" stroke="rgba(242,206,130,0.38)" stroke-width="1.5" />
+    <polygon points="${x(0.085)},${y(0.5)} ${x(0.5)},${y(0.085)} ${x(0.915)},${y(0.5)} ${x(0.5)},${y(0.915)}" fill="none" stroke="rgba(241,245,255,0.58)" stroke-width="1.8" />
+    <line x1="${x(0.085)}" y1="${y(0.5)}" x2="${x(0.915)}" y2="${y(0.5)}" stroke="rgba(241,245,255,0.45)" stroke-width="1.3" />
+    <line x1="${x(0.5)}" y1="${y(0.085)}" x2="${x(0.5)}" y2="${y(0.915)}" stroke="rgba(241,245,255,0.45)" stroke-width="1.3" />
+    <line x1="${x(0.206)}" y1="${y(0.206)}" x2="${x(0.794)}" y2="${y(0.794)}" stroke="rgba(123,147,245,0.55)" stroke-width="1.3" />
+    <line x1="${x(0.206)}" y1="${y(0.794)}" x2="${x(0.794)}" y2="${y(0.206)}" stroke="rgba(230,131,131,0.55)" stroke-width="1.3" />
+    <line x1="${x(0.5)}" y1="${y(0.725)}" x2="${x(0.725)}" y2="${y(0.5)}" stroke="rgba(242,206,130,0.8)" stroke-width="1.4" stroke-dasharray="6 4" />
+    ${agesHtml}${nodesHtml}
+  </svg>`;
+}
+
 // ==================== 2. NUMEROLOGY TAB ====================
 async function renderNumerology() {
   const core = await loadJson('numerology_core_ka.json');
@@ -700,7 +790,7 @@ async function renderNumerology() {
       ${psy ? `<div class="card"><div class="gold bold" style="font-size:15.5px;margin-bottom:6px">ფსიქოენერგეტიკა: ${esc(psy.title)}</div><div class="prose">${esc(psy.text)}</div></div>` : ''}
       <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">წყარო: tragos.ru/numerology (პითაგორას კვადრატი, ბედის რიცხვი, ფსიქოენერგეტიკა)</div>
     `;
-  } else {
+  } else if (state.numTab === 'compat') {
     const rep = calcCompatibility(state.birth1, state.birth2);
     const scColor = rep.overall >= 80 ? 'var(--green)' : rep.overall >= 68 ? 'var(--gold)' : 'var(--coral)';
     body = `
@@ -735,13 +825,217 @@ async function renderNumerology() {
       }).join('')}
       <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">გამოთვლა: ალექსანდროვის ფსიქომატრიცის წესებით (არ არის გადმოტანილი tragos.ru-ს ტექსტიდან)</div>
     `;
+  } else {
+    const dmData = await loadJson('destiny_matrix_ka.json');
+    const isCompat = state.dmMode === 'compat';
+    const dm = isCompat
+      ? calcDestinyMatrixCompat(state.birth1.y, state.birth1.m, state.birth1.d, state.birth2.y, state.birth2.m, state.birth2.d)
+      : calcDestinyMatrix(state.birth1.y, state.birth1.m, state.birth1.d, now);
+
+    const blk = (lbl, txt, color = 'var(--gold-dim)') => txt
+      ? `<div style="margin:6px 0"><div class="bold" style="font-size:12px;color:${color}">${lbl}</div><div class="prose" style="font-size:13px">${esc(txt)}</div></div>`
+      : '';
+    const collCard = (key, title, sub, inner) => {
+      const open = !!state.dmOpenSections[key];
+      return `<div class="card">
+        <div class="row-between clickable" data-dm-sec="${key}">
+          <div><div class="gold bold" style="font-size:14.5px">${esc(title)}</div><div class="muted" style="font-size:11.5px">${esc(sub)}</div></div>
+          <span class="gold">${open ? '▴' : '▾'}</span>
+        </div>
+        ${open ? `<div style="margin-top:10px">${inner}</div>` : ''}
+      </div>`;
+    };
+
+    const selId = state.dmSelectedNode;
+    const selVal = dm.nodes[selId] ?? dm.E;
+    const selArc = dmData.arcana[String(selVal)];
+    const selZone = dmData.zones[selId];
+    const tail = dmData.karmicTails[dm.karmicTailCode];
+    const chakraById = Object.fromEntries((dmData.chakras || []).map((c) => [c.id, c]));
+
+    const profiles2Html = (isCompat && profiles.length) ? `
+      <div class="muted" style="font-size:11.5px;margin:2px 0 4px">მეორე პარტნიორი (პროფილიდან):</div>
+      <div class="chips">${profiles.map((p) => {
+        const [py, pm, pd] = p.birthDate.split('-');
+        return `<span class="chip" data-pick2="${p.birthDate}">${esc(p.name)} (${pd}.${pm}.${py})</span>`;
+      }).join('')}</div>` : '';
+
+    const tailInner = tail
+      ? `${blk('წარსული გამოცდილება (ფესვი)', tail.pastLife)}${blk('გამოვლინება ამ ცხოვრებაში', tail.manifestation)}${blk('დამუშავება და გასაღები', tail.resolution, 'var(--green)')}`
+      : `<div class="muted" style="font-size:12.5px;margin-bottom:6px">${isCompat
+          ? `წყვილის კარმული კუდი (${dm.karmicTailCode}) შედგება სამი გაერთიანებული არკანისგან (26 კლასიკურ პირად პროგრამაში ზუსტი სახელწოდება არ გააჩნია).`
+          : `კარმული კუდის (${dm.karmicTailCode}) არკანები:`}</div>` +
+        [...new Set([dm.D2, dm.D1, dm.D])].map((n) => {
+          const a = dmData.arcana[String(n)];
+          return a ? blk(`${n} — ${a.title}`, a.karmic) : '';
+        }).join('');
+
+    const loveArc = dmData.arcana[String(dm.lovePoint)];
+    const moneyArc = dmData.arcana[String(dm.moneyPoint)];
+    const juncArc = dmData.arcana[String(dm.junction)];
+    const channelInner = `
+      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-bottom:10px">
+        ${[['D2','კარიბჭე',dm.D2],['lovePoint','♥ სიყვ.',dm.lovePoint],['junction','ბალანსი',dm.junction],['moneyPoint','$ ფული',dm.moneyPoint],['C2','შემოს.',dm.C2]].map(([id,lbl,num]) =>
+          `<div class="matrix-cell clickable" data-dm-node="${id}" style="padding:7px 2px"><div class="gold bold" style="font-size:16px">${num}</div><div class="muted" style="font-size:9.5px">${lbl}</div></div>`
+        ).join('')}
+      </div>
+      ${loveArc ? blk(`♥ სიყვარულის არხი (${dm.lovePoint} — ${loveArc.title})`, loveArc.love, 'var(--coral)') : ''}
+      ${moneyArc ? blk(`$ ფულის არხი (${dm.moneyPoint} — ${moneyArc.title})`, moneyArc.money, 'var(--green)') : ''}
+      ${(dm.junction !== dm.lovePoint && dm.junction !== dm.moneyPoint && juncArc) ? blk(`⚖ ბალანსის წერტილი (${dm.junction} — ${juncArc.title})`, juncArc.advice, 'var(--gold)') : ''}
+    `;
+
+    const lineageInner = `
+      <div class="gold bold" style="font-size:12.5px;margin-bottom:4px">თანდაყოლილი ნიჭების ტრიადა (B • B1 • B2)</div>
+      ${[['B', dm.B], ['B1', dm.B1], ['B2', dm.B2]].map(([id, num]) => {
+        const a = dmData.arcana[String(num)];
+        return a ? `<div class="clickable" data-dm-node="${id}" style="font-size:12.5px;padding:3px 0">• <b>${num} (${esc(a.title)}):</b> ${esc(a.talents)}</div>` : '';
+      }).join('')}
+      <div class="divider"></div>
+      <div style="font-size:12px;color:var(--blue);font-weight:700">მამის ხაზი: ცა ${dm.F}-${dm.F1}-${dm.F2} • მიწა ${dm.H}-${dm.H1}-${dm.H2} (კოდი: ${dm.maleLineTriad.join('-')})</div>
+      ${dmData.arcana[String(dm.maleLineTriad[2])] ? `<div class="muted" style="font-size:12px;margin:3px 0 8px">${esc(dmData.arcana[String(dm.maleLineTriad[2])].ancestral)}</div>` : ''}
+      <div style="font-size:12px;color:var(--coral);font-weight:700">დედის ხაზი: ცა ${dm.G}-${dm.G1}-${dm.G2} • მიწა ${dm.I}-${dm.I1}-${dm.I2} (კოდი: ${dm.femaleLineTriad.join('-')})</div>
+      ${dmData.arcana[String(dm.femaleLineTriad[2])] ? `<div class="muted" style="font-size:12px;margin-top:3px">${esc(dmData.arcana[String(dm.femaleLineTriad[2])].ancestral)}</div>` : ''}
+    `;
+
+    const purposeRows = [
+      ['1. პირადი დანიშნულება (20–40 წ.)', `ცა: ${dm.skyPurpose} + მიწა: ${dm.earthPurpose}`, dm.personalPurpose],
+      ['2. სოციალური დანიშნულება (40–60 წ.)', `მამაკაც.: ${dm.malePurpose} + ქალ.: ${dm.femalePurpose}`, dm.socialPurpose],
+      ['3. სულიერი დანიშნულება (60+ წ.)', 'პირადი + სოციალური', dm.spiritualPurpose],
+      ['4. პლანეტარული დანიშნულება', 'სოციალური + სულიერი', dm.planetaryPurpose]
+    ].map(([t, f, v]) => {
+      const a = dmData.arcana[String(v)];
+      return `<div style="background:var(--surface-elev);border-radius:10px;padding:10px;margin-bottom:6px">
+        <div class="row-between"><div><div class="bold" style="font-size:13px">${t}</div><div class="muted" style="font-size:11px">${f}</div></div><span class="gold bold" style="font-size:19px">${v}</span></div>
+        ${a ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(a.title)} — ${esc(a.advice)}</div>` : ''}
+      </div>`;
+    }).join('');
+
+    const chakrasInner = isCompat ? '' : `
+      <div style="display:grid;grid-template-columns:1.8fr .7fr .7fr .7fr;font-size:11px;color:var(--muted);font-weight:700;padding:0 6px 6px">
+        <span>ჩაკრა</span><span style="text-align:center">ფიზ.</span><span style="text-align:center">ენერგ.</span><span style="text-align:center">ემოც.</span>
+      </div>
+      ${dm.chakras.map((row) => {
+        const ci = chakraById[row.id];
+        const col = DM_CHAKRA_COLORS[row.id] || '#F2CE82';
+        const open = state.dmSelectedChakra === row.id;
+        const eArc = dmData.arcana[String(row.emotion)];
+        return `<div class="clickable" data-dm-chk="${row.id}" style="background:${open ? 'rgba(9,14,28,0.75)' : 'var(--surface-elev)'};border-radius:8px;padding:7px 8px;margin-bottom:4px">
+          <div style="display:grid;grid-template-columns:1.8fr .7fr .7fr .7fr;align-items:center;font-size:12.5px">
+            <span class="row" style="gap:6px"><span class="dot" style="background:${col}"></span><b>${row.id}. ${esc(ci?.name || '')}</b></span>
+            <span class="bold" style="text-align:center">${row.physics}</span>
+            <span class="bold" style="text-align:center">${row.energy}</span>
+            <span class="gold bold" style="text-align:center">${row.emotion}</span>
+          </div>
+          ${open && ci ? `<div style="margin-top:6px;font-size:12px">
+            <div class="gold">ორგანოები: ${esc(ci.organs)}</div>
+            <div style="margin-top:3px">${esc(ci.meaning)}</div>
+            <div class="muted" style="font-size:11.5px;margin-top:3px">${esc(ci.imbalance)}</div>
+            ${eArc ? `<div style="color:${col};font-size:11.5px;margin-top:4px">არკანი ${row.emotion} (${esc(eArc.title)}): ${esc(eArc.health)}</div>` : ''}
+          </div>` : ''}
+        </div>`;
+      }).join('')}
+      <div style="display:grid;grid-template-columns:1.8fr .7fr .7fr .7fr;align-items:center;background:rgba(242,206,130,0.14);border-radius:8px;padding:7px 8px;font-size:13px;font-weight:700;color:var(--gold)">
+        <span>ჯამი (საერთო)</span><span style="text-align:center">${dm.physTotal}</span><span style="text-align:center">${dm.energyTotal}</span><span style="text-align:center">${dm.emotionTotal}</span>
+      </div>
+    `;
+
+    const agesInner = isCompat ? '' : `
+      ${dm.currentAgeYears !== null && dm.currentAgePoint ? `<div style="background:rgba(242,206,130,0.14);border:1px solid rgba(242,206,130,0.45);border-radius:10px;padding:10px;margin-bottom:8px">
+        <div class="gold bold" style="font-size:13px">მიმდინარე პერიოდი (${dm.currentAgePoint.ageLabel}) — არკანი ${dm.currentAgePoint.arcana}</div>
+        ${dmData.arcana[String(dm.currentAgePoint.arcana)] ? `<div style="font-size:12px;margin-top:3px"><b>${esc(dmData.arcana[String(dm.currentAgePoint.arcana)].title)}:</b> ${esc(dmData.arcana[String(dm.currentAgePoint.arcana)].plus)}</div>` : ''}
+      </div>` : ''}
+      ${dm.decades.map((dc) => {
+        const cur = dm.currentAgeYears !== null && (dm.currentAgeYears % 80) >= dc.startAge && (dm.currentAgeYears % 80) < dc.endAge;
+        return `<div style="background:${cur ? 'rgba(242,206,130,0.10)' : 'var(--surface-elev)'};border-radius:10px;padding:9px;margin-bottom:5px">
+          <div class="row-between" style="font-size:12.5px"><b class="${cur ? 'gold' : ''}">${dc.startAge}–${dc.endAge} წელი</b><span class="muted" style="font-size:11.5px">${dc.startArcana} → ${dc.midArcana} → ${dc.endArcana}</span></div>
+          <div style="font-size:11px;opacity:0.86;margin-top:4px">${dc.points.map((pt) => `${pt.ageLabel}: ${pt.arcana}`).join('  •  ')}</div>
+        </div>`;
+      }).join('')}
+    `;
+
+    body = `
+      <div class="tabs" style="margin-bottom:10px">
+        <button class="tab-btn ${!isCompat ? 'active' : ''}" data-dm-mode="personal">პირადი მატრიცა</button>
+        <button class="tab-btn ${isCompat ? 'active' : ''}" data-dm-mode="compat">წყვილის თავსებადობა</button>
+      </div>
+      ${profilesHtml}
+      <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <span class="bold" style="font-size:14.5px">${isCompat ? 'პირველი პარტნიორის თარიღი' : 'დაბადების თარიღი'}</span>
+          ${!isCompat ? '<button class="chip active" id="btn-save-prof" style="padding:4px 9px">+ შენახვა</button>' : ''}
+        </div>
+        <div class="input-row">
+          <input class="field" id="n-d1" type="number" min="1" max="31" value="${state.birth1.d}" placeholder="დღე" />
+          <input class="field" id="n-m1" type="number" min="1" max="12" value="${state.birth1.m}" placeholder="თვე" />
+          <input class="field" id="n-y1" type="number" min="1900" max="2046" value="${state.birth1.y}" placeholder="წელი" />
+        </div>
+      </div>
+      ${isCompat ? `${profiles2Html}
+        <div class="card">
+          <div class="bold" style="font-size:14.5px;margin-bottom:8px">მეორე პარტნიორის თარიღი</div>
+          <div class="input-row">
+            <input class="field" id="n-d2" type="number" min="1" max="31" value="${state.birth2.d}" placeholder="დღე" />
+            <input class="field" id="n-m2" type="number" min="1" max="12" value="${state.birth2.m}" placeholder="თვე" />
+            <input class="field" id="n-y2" type="number" min="1900" max="2046" value="${state.birth2.y}" placeholder="წელი" />
+          </div>
+        </div>` : ''}
+
+      <div class="card">
+        <div class="row-between"><span class="gold bold" style="font-size:15px">${isCompat ? 'წყვილის ბედისწერის მატრიცა' : 'ბედისწერის მატრიცა'}</span><span class="muted" style="font-size:11.5px">შეეხეთ კვანძს</span></div>
+        ${renderDestinyMatrixSvg(dm, selId)}
+      </div>
+
+      <div class="card card-elev" style="border-color:rgba(242,206,130,0.45)">
+        <div class="row-between">
+          <div>
+            <div class="gold-dim bold" style="font-size:11.5px">${esc(selZone?.title || selId)}</div>
+            <div class="gold bold" style="font-size:17px">${esc(selArc?.title || `არკანი ${selVal}`)}</div>
+            ${selArc?.keywords ? `<div class="muted" style="font-size:12px">${esc(selArc.keywords)}</div>` : ''}
+          </div>
+          <div style="width:42px;height:42px;border-radius:50%;background:rgba(242,206,130,0.16);display:flex;align-items:center;justify-content:center;flex-shrink:0" class="gold bold">${selVal}</div>
+        </div>
+        ${selZone ? `<div style="font-size:13px;margin-top:8px">${esc(isCompat && selZone.compatDesc ? selZone.compatDesc : selZone.desc)}</div>` : ''}
+        ${selArc ? `<div class="divider"></div>
+          ${blk('+ პლუსში (ჰარმონიული გამოვლინება)', selArc.plus, 'var(--green)')}
+          ${blk('− მინუსში (ბლოკი / ჩრდილი)', selArc.minus, 'var(--coral)')}
+          ${state.dmFullArcana ? `<div style="margin-top:6px">
+            ${blk('ნიჭები და ძალა', selArc.talents)}${blk('კომფორტის ზონა', selArc.comfort)}
+            ${blk('სიყვარული და ურთიერთობა', selArc.love)}${blk('ფული და პროფესიები', selArc.money)}
+            ${blk('კარმული ამოცანა', selArc.karmic)}${blk('საგვარეულო ამოცანა', selArc.ancestral)}
+            ${blk('ჯანმრთელობა', selArc.health)}${blk('პრაქტიკული რჩევა', selArc.advice, 'var(--gold)')}
+          </div>` : ''}
+          <div class="gold bold clickable" id="btn-dm-full" style="text-align:center;font-size:12.5px;margin-top:8px">${state.dmFullArcana ? '▴ აკეცვა' : '▾ არკანის სრული განმარტება (ნიჭები, ფული, სიყვარული, რჩევა)'}</div>` : ''}
+      </div>
+
+      <div class="card">
+        <div class="gold bold" style="font-size:14.5px;margin-bottom:8px">მთავარი ენერგიები & შიდა ძალის კოდი</div>
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:10px">
+          ${[['A','პორტრეტი',dm.A],['B','ნიჭი',dm.B],['E','ცენტრი',dm.E],['C','ფული',dm.C],['D','კარმა',dm.D]].map(([id,lbl,num]) =>
+            `<div class="matrix-cell clickable" data-dm-node="${id}" style="padding:8px 3px"><div class="gold bold" style="font-size:18px">${num}</div><div class="muted" style="font-size:10px">${lbl}</div></div>`
+          ).join('')}
+        </div>
+        <div class="row-between" style="background:rgba(9,14,28,0.6);border-radius:10px;padding:9px 12px">
+          <div><div class="bold" style="font-size:12.5px">საგვარეულო ძალა: ${dm.powerOfLineage}</div><div class="muted" style="font-size:11px">${esc(dmData.arcana[String(dm.powerOfLineage)]?.title || '')}</div></div>
+          <span class="gold bold" style="font-size:13px">კოდი: ${dm.innerPowerCode.join('-')}</span>
+        </div>
+      </div>
+
+      ${collCard('tail', `კარმული კუდი: ${dm.karmicTailCode}`, tail?.title || (isCompat ? 'წყვილის კარმული კვანძი' : '3-არკანიანი კარმული პროგრამა'), tailInner)}
+      ${collCard('channel', 'ფულისა და სიყვარულის არხები', `სიყვარული: ${dm.lovePoint} • ბალანსი: ${dm.junction} • ფული: ${dm.moneyPoint}`, channelInner)}
+      ${collCard('lineage', 'ნიჭები და საგვარეულო ხაზები', `ნიჭები: ${dm.B}-${dm.B1}-${dm.B2} • მამა: ${dm.maleLineTriad.join('-')} • დედა: ${dm.femaleLineTriad.join('-')}`, lineageInner)}
+      ${collCard('purpose', 'დანიშნულებები (4 დონე)', `პირადი: ${dm.personalPurpose} • სოციალური: ${dm.socialPurpose} • სულიერი: ${dm.spiritualPurpose} • პლანეტ.: ${dm.planetaryPurpose}`, purposeRows)}
+      ${!isCompat ? collCard('chakras', 'ჯანმრთელობის რუკა (7 ჩაკრა)', `ჯამი: ფიზიკა ${dm.physTotal} • ენერგია ${dm.energyTotal} • ემოციები ${dm.emotionTotal}`, chakrasInner) : ''}
+      ${!isCompat ? collCard('ages', 'ასაკობრივი ენერგიები (0–80 წ.)', dm.currentAgeYears !== null && dm.currentAgePoint ? `ახლა (${Math.floor(dm.currentAgeYears)} წ.): არკანი ${dm.currentAgePoint.arcana}` : 'ასაკობრივი ციკლები', agesInner) : ''}
+      <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">ფორმულები: ნ. ლადინის 22 არკანის მეთოდი (beloesolnce.ru • matritsa-sudby.ru) • განმარტებები: gadalkindom.ru • beloesolnce.ru • matritsa-sudby.ru</div>
+    `;
   }
 
   contentEl.innerHTML = `
-    <div class="page-header"><div><h1 class="page-title">ნუმეროლოგია</h1><div class="subtitle">პითაგორას კვადრატი • ბედის რიცხვი • შეთავსებადობა</div></div></div>
+    <div class="page-header"><div><h1 class="page-title">ნუმეროლოგია</h1><div class="subtitle">პითაგორა • ბედისწერის მატრიცა • შეთავსებადობა</div></div></div>
     <div class="tabs">
-      <button class="tab-btn ${state.numTab === 'personal' ? 'active' : ''}" data-nt="personal">პირადი ანალიზი</button>
-      <button class="tab-btn ${state.numTab === 'compat' ? 'active' : ''}" data-nt="compat">შეთავსებადობა</button>
+      <button class="tab-btn ${state.numTab === 'personal' ? 'active' : ''}" data-nt="personal">პირადი</button>
+      <button class="tab-btn ${state.numTab === 'compat' ? 'active' : ''}" data-nt="compat">შეთავსება</button>
+      <button class="tab-btn ${state.numTab === 'matrix' ? 'active' : ''}" data-nt="matrix">ბედის მატრიცა</button>
     </div>
     ${body}
   `;
@@ -751,8 +1045,23 @@ async function renderNumerology() {
   contentEl.querySelectorAll('[data-pick]').forEach((el) => {
     el.onclick = () => { const [y, m, d] = el.dataset.pick.split('-').map(Number); state.birth1 = { y, m, d }; render(); };
   });
+  contentEl.querySelectorAll('[data-pick2]').forEach((el) => {
+    el.onclick = () => { const [y, m, d] = el.dataset.pick2.split('-').map(Number); state.birth2 = { y, m, d }; render(); };
+  });
   contentEl.querySelectorAll('[data-def]').forEach((el) => { el.onclick = () => { Storage.setDefaultProfile(el.dataset.def); render(); }; });
   contentEl.querySelectorAll('[data-del]').forEach((el) => { el.onclick = () => { Storage.deleteProfile(el.dataset.del); render(); }; });
+  contentEl.querySelectorAll('[data-dm-mode]').forEach((b) => { b.onclick = () => { state.dmMode = b.dataset.dmMode; render(); }; });
+  contentEl.querySelectorAll('[data-dm-node]').forEach((el) => {
+    el.onclick = () => { state.dmSelectedNode = el.dataset.dmNode; state.dmFullArcana = false; render(); };
+  });
+  contentEl.querySelectorAll('[data-dm-sec]').forEach((el) => {
+    el.onclick = () => { const k = el.dataset.dmSec; state.dmOpenSections[k] = !state.dmOpenSections[k]; render(); };
+  });
+  contentEl.querySelectorAll('[data-dm-chk]').forEach((el) => {
+    el.onclick = () => { const id = +el.dataset.dmChk; state.dmSelectedChakra = state.dmSelectedChakra === id ? null : id; render(); };
+  });
+  const dmFullBtn = document.getElementById('btn-dm-full');
+  if (dmFullBtn) dmFullBtn.onclick = () => { state.dmFullArcana = !state.dmFullArcana; render(); };
 
   const bindDate = (prefix, targetKey) => {
     const dEl = document.getElementById(`${prefix}-d${targetKey === 'birth1' ? 1 : 2}`);

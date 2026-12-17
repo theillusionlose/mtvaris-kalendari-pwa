@@ -908,3 +908,149 @@ export function moonPhaseSvg(phaseAngleDeg, size = 44) {
   const rim = (a > 165 && a < 195) ? '#F2CE82' : '#263459';
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="flex-shrink:0"><circle cx="${cx}" cy="${cy}" r="${r}" fill="#1A233E" stroke="${rim}" stroke-width="1.5"/>${path ? `<path d="${path}" fill="#F2CE82"/>` : ''}</svg>`;
 }
+
+// ==================== MATRIX OF DESTINY (22 ARCANA — LADINI METHOD) ====================
+export function reduce22(n) {
+  let x = Math.abs(Math.trunc(n));
+  while (x > 22) {
+    let s = 0;
+    while (x > 0) {
+      s += x % 10;
+      x = Math.floor(x / 10);
+    }
+    x = s;
+  }
+  return x === 0 ? 22 : x;
+}
+
+function dmBaseCorners(y, m, d) {
+  const A = reduce22(d);
+  const B = m;
+  let ys = 0, yy = Math.abs(y);
+  while (yy > 0) { ys += yy % 10; yy = Math.floor(yy / 10); }
+  const C = reduce22(ys);
+  const D = reduce22(A + B + C);
+  const E = reduce22(A + B + C + D);
+  const F = reduce22(A + B);
+  const G = reduce22(B + C);
+  const H = reduce22(C + D);
+  const I = reduce22(D + A);
+  return { A, B, C, D, E, F, G, H, I };
+}
+
+function dmBuildDecade(startAge, s, e) {
+  const m5 = reduce22(s + e);
+  const q25 = reduce22(s + m5);
+  const q75 = reduce22(m5 + e);
+  const e125 = reduce22(s + q25);
+  const e375 = reduce22(q25 + m5);
+  const e625 = reduce22(m5 + q75);
+  const e875 = reduce22(q75 + e);
+  const offsets = [0, 1.25, 2.5, 3.75, 5, 6.25, 7.5, 8.75];
+  const vals = [s, e125, q25, e375, m5, e625, q75, e875];
+  const points = offsets.map((off, idx) => {
+    const age = startAge + off;
+    const ageLabel = Number.isInteger(age) ? `${age} წ.` : `${age} წ.`;
+    return { age, ageLabel, arcana: vals[idx], isMajorDecade: idx === 0 || idx === 4 };
+  });
+  return { startAge, endAge: startAge + 10, startArcana: s, midArcana: m5, endArcana: e, points };
+}
+
+function dmBuildMatrix(isCompat, base, meta) {
+  const { A, B, C, D, E, F, G, H, I } = base;
+  const A2 = reduce22(A + E), A1 = reduce22(A + A2), A3 = reduce22(A2 + E);
+  const B2 = reduce22(B + E), B1 = reduce22(B + B2), B3 = reduce22(B2 + E);
+  const C2 = reduce22(C + E), C1 = reduce22(C + C2);
+  const D2 = reduce22(D + E), D1 = reduce22(D + D2);
+
+  const junction = reduce22(D2 + C2);
+  const lovePoint = reduce22(D2 + junction);
+  const moneyPoint = reduce22(C2 + junction);
+
+  const F2 = reduce22(F + E), F1 = reduce22(F + F2);
+  const G2 = reduce22(G + E), G1 = reduce22(G + G2);
+  const H2 = reduce22(H + E), H1 = reduce22(H + H2);
+  const I2 = reduce22(I + E), I1 = reduce22(I + I2);
+
+  const powerOfLineage = reduce22(F + G + H + I);
+  const innerPowerCode = [E, powerOfLineage, reduce22(E + powerOfLineage)];
+  const maleLineTriad = [F, H, reduce22(F + H)];
+  const femaleLineTriad = [G, I, reduce22(G + I)];
+
+  const chakras = [
+    { id: 7, physics: A, energy: B, emotion: reduce22(A + B) },
+    { id: 6, physics: A1, energy: B1, emotion: reduce22(A1 + B1) },
+    { id: 5, physics: A2, energy: B2, emotion: reduce22(A2 + B2) },
+    { id: 4, physics: A3, energy: B3, emotion: reduce22(A3 + B3) },
+    { id: 3, physics: E, energy: E, emotion: reduce22(E + E) },
+    { id: 2, physics: C2, energy: D2, emotion: reduce22(C2 + D2) },
+    { id: 1, physics: C, energy: D, emotion: reduce22(C + D) }
+  ];
+  const physTotal = reduce22(chakras.reduce((s, r) => s + r.physics, 0));
+  const energyTotal = reduce22(chakras.reduce((s, r) => s + r.energy, 0));
+  const emotionTotal = reduce22(chakras.reduce((s, r) => s + r.emotion, 0));
+
+  const skyPurpose = reduce22(B + D);
+  const earthPurpose = reduce22(A + C);
+  const personalPurpose = reduce22(skyPurpose + earthPurpose);
+  const malePurpose = reduce22(F + H);
+  const femalePurpose = reduce22(G + I);
+  const socialPurpose = reduce22(malePurpose + femalePurpose);
+  const spiritualPurpose = reduce22(personalPurpose + socialPurpose);
+  const planetaryPurpose = reduce22(socialPurpose + spiritualPurpose);
+
+  const decades = [
+    dmBuildDecade(0, A, F),
+    dmBuildDecade(10, F, B),
+    dmBuildDecade(20, B, G),
+    dmBuildDecade(30, G, C),
+    dmBuildDecade(40, C, H),
+    dmBuildDecade(50, H, D),
+    dmBuildDecade(60, D, I),
+    dmBuildDecade(70, I, A)
+  ];
+
+  let currentAgeYears = null, currentAgePoint = null;
+  if (!isCompat && meta.today) {
+    const bUtc = Date.UTC(meta.y1, meta.m1 - 1, meta.d1);
+    const tUtc = Date.UTC(meta.today.year, meta.today.month - 1, meta.today.day);
+    if (tUtc >= bUtc) {
+      currentAgeYears = (tUtc - bUtc) / (86400000 * 365.2425);
+      const allPts = [...decades.flatMap((dc) => dc.points), { age: 80, ageLabel: '80 წ.', arcana: A, isMajorDecade: true }];
+      const modAge = currentAgeYears % 80;
+      currentAgePoint = allPts.reduce((best, pt) =>
+        Math.abs(modAge - pt.age) < Math.abs(modAge - best.age) ? pt : best
+      );
+    }
+  }
+
+  return {
+    isCompat,
+    A, B, C, D, E, F, G, H, I,
+    A1, A2, A3, B1, B2, B3, C1, C2, D1, D2,
+    junction, lovePoint, moneyPoint,
+    F1, F2, G1, G2, H1, H2, I1, I2,
+    powerOfLineage, innerPowerCode, maleLineTriad, femaleLineTriad,
+    karmicTailCode: `${D2}-${D1}-${D}`,
+    chakras, physTotal, energyTotal, emotionTotal,
+    skyPurpose, earthPurpose, personalPurpose,
+    malePurpose, femalePurpose, socialPurpose,
+    spiritualPurpose, planetaryPurpose,
+    decades, currentAgeYears, currentAgePoint,
+    nodes: { A, B, C, D, E, F, G, H, I, A1, A2, A3, B1, B2, B3, C1, C2, D1, D2, F1, F2, G1, G2, H1, H2, I1, I2, junction, lovePoint, moneyPoint }
+  };
+}
+
+export function calcDestinyMatrix(y, m, d, today = null) {
+  return dmBuildMatrix(false, dmBaseCorners(y, m, d), { y1: y, m1: m, d1: d, today });
+}
+
+export function calcDestinyMatrixCompat(y1, m1, d1, y2, m2, d2) {
+  const p1 = dmBaseCorners(y1, m1, d1);
+  const p2 = dmBaseCorners(y2, m2, d2);
+  const comb = {};
+  for (const k of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I']) {
+    comb[k] = reduce22(p1[k] + p2[k]);
+  }
+  return dmBuildMatrix(true, comb, { y1, m1, d1, y2, m2, d2 });
+}

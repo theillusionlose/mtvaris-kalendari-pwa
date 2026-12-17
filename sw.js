@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtvaris-kalendari-v2-8';
+const CACHE_NAME = 'mtvaris-kalendari-v2-9';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ const CORE_ASSETS = [
   './assets/astro_events_ka.json',
   './assets/numerology_core_ka.json',
   './assets/pythagoras_ka.json',
+  './assets/destiny_matrix_ka.json',
   './assets/horo_eastern_ka.json',
   './assets/horo_druid_ka.json',
   './assets/horo_mayan_ka.json',
