@@ -116,7 +116,9 @@ const KEYS = {
   defaultProfile: 'mk_default_profile',
   activeBirth: 'mk_active_birth',
   dreams: 'mk_dreams',
-  iching: 'mk_iching'
+  iching: 'mk_iching',
+  oracleHistory: 'mk_oracle_history',
+  dayNotes: 'mk_day_notes'
 };
 
 function normProfile(p) {
@@ -163,6 +165,13 @@ export const Storage = {
     if (list.length === 1 || !this.getDefaultProfileId()) this.setDefaultProfile(id);
     const [y, m, d] = birthDateStr.split('-').map(Number);
     this.setActiveBirth({ y, m, d, h: prof.birthHour, min: prof.birthMinute, cityId: prof.birthCityId });
+    return list;
+  },
+  updateProfile(id, name, birthDateStr, birthHour = 12, birthMinute = 0, birthCityId = 'tbilisi') {
+    const list = this.getProfiles().map((p) =>
+      p.id === id ? normProfile({ id, name: name.trim(), birthDate: birthDateStr, birthHour, birthMinute, birthCityId }) : p
+    );
+    localStorage.setItem(KEYS.profiles, JSON.stringify(list));
     return list;
   },
   deleteProfile(id) {
@@ -227,14 +236,46 @@ export const Storage = {
     localStorage.setItem(KEYS.iching, JSON.stringify(list));
     return list;
   },
+  getOracleHistory() {
+    try { return JSON.parse(localStorage.getItem(KEYS.oracleHistory) || '[]'); } catch { return []; }
+  },
+  addOracleHistory(entry) {
+    const list = this.getOracleHistory();
+    list.unshift({ id: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())), ...entry });
+    const trimmed = list.slice(0, 100);
+    localStorage.setItem(KEYS.oracleHistory, JSON.stringify(trimmed));
+    return trimmed;
+  },
+  deleteOracleHistory(id) {
+    const list = this.getOracleHistory().filter((r) => r.id !== id);
+    localStorage.setItem(KEYS.oracleHistory, JSON.stringify(list));
+    return list;
+  },
+  getDayNotesMap() {
+    try { return JSON.parse(localStorage.getItem(KEYS.dayNotes) || '{}'); } catch { return {}; }
+  },
+  getDayNote(dateStr) {
+    return this.getDayNotesMap()[dateStr] || '';
+  },
+  setDayNote(dateStr, text) {
+    const map = this.getDayNotesMap();
+    const clean = String(text || '').trim();
+    if (!clean) delete map[dateStr];
+    else map[dateStr] = clean;
+    localStorage.setItem(KEYS.dayNotes, JSON.stringify(map));
+  },
   exportBackupJson() {
+    const notesObj = this.getDayNotesMap();
+    const dayNotes = Object.entries(notesObj).map(([date, text]) => ({ date, text }));
     return JSON.stringify({
-      version: 1,
+      version: 2,
       cityId: this.getCity().id,
       defaultProfileId: this.getDefaultProfileId(),
       profiles: this.getProfiles(),
       dreams: this.getDreams(),
-      iching: this.getIChingHistory()
+      iching: this.getIChingHistory(),
+      oracleHistory: this.getOracleHistory(),
+      dayNotes
     }, null, 2);
   },
   importBackupJson(raw) {
@@ -244,7 +285,7 @@ export const Storage = {
       if (c) this.setCity(c);
     }
     if (Array.isArray(obj.profiles) && obj.profiles.length) {
-      localStorage.setItem(KEYS.profiles, JSON.stringify(obj.profiles));
+      localStorage.setItem(KEYS.profiles, JSON.stringify(obj.profiles.map(normProfile)));
       this.setDefaultProfile(obj.defaultProfileId || obj.profiles[0].id);
     }
     if (Array.isArray(obj.dreams) && obj.dreams.length) {
@@ -253,10 +294,20 @@ export const Storage = {
     if (Array.isArray(obj.iching) && obj.iching.length) {
       localStorage.setItem(KEYS.iching, JSON.stringify(obj.iching));
     }
+    if (Array.isArray(obj.oracleHistory) && obj.oracleHistory.length) {
+      localStorage.setItem(KEYS.oracleHistory, JSON.stringify(obj.oracleHistory));
+    }
+    if (Array.isArray(obj.dayNotes) && obj.dayNotes.length) {
+      const m = {};
+      for (const n of obj.dayNotes) if (n?.date && n?.text) m[n.date] = String(n.text).trim();
+      localStorage.setItem(KEYS.dayNotes, JSON.stringify(m));
+    }
     return {
       profiles: obj.profiles?.length || 0,
       dreams: obj.dreams?.length || 0,
-      iching: obj.iching?.length || 0
+      iching: obj.iching?.length || 0,
+      oracleHistory: obj.oracleHistory?.length || 0,
+      dayNotes: obj.dayNotes?.length || 0
     };
   }
 };

@@ -1192,9 +1192,9 @@ const natalAspectLookupKey = (p1, slug, p2) => {
   return `${a}_${slug}_${b}`;
 };
 
-export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null) {
-  const hh = Math.max(0, Math.min(23, Math.trunc(hour)));
-  const mm = Math.max(0, Math.min(59, Math.trunc(minute)));
+export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null, houseSystemPref = 'Placidus', unknownTime = false) {
+  const hh = unknownTime ? 12 : Math.max(0, Math.min(23, Math.trunc(hour)));
+  const mm = unknownTime ? 0 : Math.max(0, Math.min(59, Math.trunc(minute)));
   const offsetHours = tzOverride !== null ? tzOverride : getCityOffsetHoursAtDateTime(city, y, m, d, hh, mm);
   const utHours = hh + mm / 60 - offsetHours;
   const jd = julianDay(y, m, d, utHours);
@@ -1208,16 +1208,22 @@ export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null) {
   const mc = norm360(Math.atan2(Math.sin(ramc * DEG), Math.cos(ramc * DEG) * Math.cos(eps)) * RAD);
   const asc = norm360(Math.atan2(Math.cos(ramc * DEG), -(Math.sin(ramc * DEG) * Math.cos(eps) + Math.tan(latRad) * Math.sin(eps))) * RAD);
 
-  const c11 = placidusCusp(ramc, eps, latRad, 11);
-  const c12 = placidusCusp(ramc, eps, latRad, 12);
-  const c2 = placidusCusp(ramc, eps, latRad, 2);
-  const c3 = placidusCusp(ramc, eps, latRad, 3);
-
-  const hasPlacidus = c11 !== null && c12 !== null && c2 !== null && c3 !== null;
-  const houseSystem = hasPlacidus ? 'Placidus' : 'Equal';
-  const cuspDegs = hasPlacidus
-    ? [asc, c2, c3, norm360(mc + 180), norm360(c11 + 180), norm360(c12 + 180), norm360(asc + 180), norm360(c2 + 180), norm360(c3 + 180), mc, c11, c12]
-    : Array.from({ length: 12 }, (_, idx) => norm360(asc + idx * 30));
+  let houseSystem = 'Equal';
+  let cuspDegs = Array.from({ length: 12 }, (_, idx) => norm360(asc + idx * 30));
+  if (houseSystemPref === 'Whole Sign') {
+    houseSystem = 'Whole Sign';
+    const startSign = Math.floor(asc / 30) * 30;
+    cuspDegs = Array.from({ length: 12 }, (_, idx) => norm360(startSign + idx * 30));
+  } else if (houseSystemPref !== 'Equal House') {
+    const c11 = placidusCusp(ramc, eps, latRad, 11);
+    const c12 = placidusCusp(ramc, eps, latRad, 12);
+    const c2 = placidusCusp(ramc, eps, latRad, 2);
+    const c3 = placidusCusp(ramc, eps, latRad, 3);
+    if (c11 !== null && c12 !== null && c2 !== null && c3 !== null) {
+      houseSystem = 'Placidus';
+      cuspDegs = [asc, c2, c3, norm360(mc + 180), norm360(c11 + 180), norm360(c12 + 180), norm360(asc + 180), norm360(c2 + 180), norm360(c3 + 180), mc, c11, c12];
+    }
+  }
 
   const houses = cuspDegs.map((lon, idx) => ({
     house: idx + 1, roman: NATAL_ROMAN[idx], lonDeg: lon, signIndex: Math.floor(lon / 30) % 12, formattedDeg: fmtDegInSign(lon)
@@ -1275,19 +1281,21 @@ export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null) {
     }
   }
   const main10 = planets.slice(0, 10);
-  for (const p of main10) {
-    const diff = Math.abs(signedDiff(asc, p.lonDeg));
-    for (const aDef of NATAL_ASPECT_DEFS) {
-      const orb = Math.abs(diff - aDef.angle);
-      if (orb <= Math.min(aDef.orb, 6.0)) {
-        const om = Math.floor(orb), oMin = Math.min(59, Math.round((orb - om) * 60));
-        aspects.push({
-          planet1Id: 'ascendant', planet1Symbol: 'ASC', planet1NameKa: 'ასცენდენტი',
-          planet2Id: p.id, planet2Symbol: p.symbol, planet2NameKa: p.nameKa,
-          type: aDef, orbDeg: orb, formattedOrb: `${om}°${String(oMin).padStart(2, '0')}′`, isApplying: false,
-          lookupKey: natalAspectLookupKey('ascendant', aDef.keySlug, p.id)
-        });
-        break;
+  if (!unknownTime) {
+    for (const p of main10) {
+      const diff = Math.abs(signedDiff(asc, p.lonDeg));
+      for (const aDef of NATAL_ASPECT_DEFS) {
+        const orb = Math.abs(diff - aDef.angle);
+        if (orb <= Math.min(aDef.orb, 6.0)) {
+          const om = Math.floor(orb), oMin = Math.min(59, Math.round((orb - om) * 60));
+          aspects.push({
+            planet1Id: 'ascendant', planet1Symbol: 'ASC', planet1NameKa: 'ასცენდენტი',
+            planet2Id: p.id, planet2Symbol: p.symbol, planet2NameKa: p.nameKa,
+            type: aDef, orbDeg: orb, formattedOrb: `${om}°${String(oMin).padStart(2, '0')}′`, isApplying: false,
+            lookupKey: natalAspectLookupKey('ascendant', aDef.keySlug, p.id)
+          });
+          break;
+        }
       }
     }
   }
@@ -1332,7 +1340,8 @@ export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null) {
     ascSignIndex: Math.floor(asc / 30) % 12, ascFormatted: fmtDegInSign(asc),
     mcSignIndex: Math.floor(mc / 30) % 12, mcFormatted: fmtDegInSign(mc),
     sunSignIndex: main10[0].signIndex, moonSignIndex: main10[1].signIndex,
-    grid, elementTotals, crossTotals, synthesisSignIndex, ageTemperaments
+    grid, elementTotals, crossTotals, synthesisSignIndex, ageTemperaments,
+    unknownTime
   };
 }
 
@@ -1435,4 +1444,256 @@ export function calcSynastry(p1, p2) {
     tenseCount: aspects.filter((x) => x.type.nature === 'tense').length,
     conjunctionCount: aspects.filter((x) => x.type.nature === 'conjunction').length
   };
+}
+
+// ==================== PERSONAL CYCLES & BIORHYTHMS ====================
+const CYCLE_THEMES_KA = {
+  1: 'ახალი საწყისი, ინიციატივა და თამამი ნაბიჯები',
+  2: 'თანამშრომლობა, მოთმინება, ურთიერთობები და ბალანსი',
+  3: 'კომუნიკაცია, შემოქმედება, სიხარული და თვითგამოხატვა',
+  4: 'შრომა, წესრიგი, სისტემურობა და საძირკვლის გამყარება',
+  5: 'ცვლილებები, მოგზაურობა, თავისუფლება და სიახლე',
+  6: 'ოჯახი, ზრუნვა, პასუხისმგებლობა და ჰარმონია',
+  7: 'შინაგანი ძიება, ანალიზი, სწავლა და სიბრძნე',
+  8: 'ფინანსები, კარიერა, შედეგი და მართვის ძალა',
+  9: 'დასრულება, შეჯამება, განწმენდა და გათავისუფლება'
+};
+
+function reduceCycle1to9(n) {
+  let x = Math.abs(Math.trunc(n));
+  while (x > 9) {
+    let s = 0;
+    while (x > 0) { s += x % 10; x = Math.floor(x / 10); }
+    x = s;
+  }
+  return x === 0 ? 9 : x;
+}
+
+export function calcPersonalCycles(b, today) {
+  const ds = (n) => { let x = Math.abs(n), s = 0; while (x > 0) { s += x % 10; x = Math.floor(x / 10); } return s; };
+  const personalYear = reduceCycle1to9(ds(b.d) + ds(b.m) + ds(today.year));
+  const personalMonth = reduceCycle1to9(personalYear + today.month);
+  const personalDay = reduceCycle1to9(personalMonth + today.day);
+  return {
+    personalYear,
+    personalMonth,
+    personalDay,
+    yearThemeKa: CYCLE_THEMES_KA[personalYear] || '',
+    dayThemeKa: CYCLE_THEMES_KA[personalDay] || ''
+  };
+}
+
+export function calcBiorhythms(b, today) {
+  const tUtc = Date.UTC(today.year, today.month - 1, today.day);
+  const bUtc = Date.UTC(b.y, b.m - 1, b.d);
+  const daysLived = Math.round((tUtc - bUtc) / 86400000);
+  const wave = (days, per) => Math.round(Math.sin(2 * Math.PI * days / per) * 100);
+  const window = [];
+  for (let off = -3; off <= 11; off++) {
+    const dt = new Date(tUtc + off * 86400000);
+    const t = daysLived + off;
+    const p = wave(t, 23), e = wave(t, 28), i = wave(t, 33);
+    window.push({
+      y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate(),
+      physical: p, emotional: e, intellectual: i,
+      isCriticalPhys: Math.abs(p) <= 8,
+      isCriticalEmo: Math.abs(e) <= 8,
+      isCriticalInt: Math.abs(i) <= 8
+    });
+  }
+  const cur = window[3];
+  const crits = [];
+  if (cur.isCriticalPhys) crits.push('ფიზიკური');
+  if (cur.isCriticalEmo) crits.push('ემოციური');
+  if (cur.isCriticalInt) crits.push('ინტელექტუალური');
+  const avg = Math.round((cur.physical + cur.emotional + cur.intellectual) / 3);
+  const summaryKa = crits.length
+    ? `⚠ დღეს კრიტიკული გადაკვეთის დღეა (${crits.join(', ')}) — სჯობს სიფრთხილე და დატვირთვის დაზოგვა.`
+    : avg >= 35
+      ? 'ენერგიული, აღმავალი ტონუსი — კარგი დღეა აქტიური მოქმედებებისთვის.'
+      : avg <= -35
+        ? 'აღდგენის ფაზა — ენერგიის დაზოგვა და მშვიდი რუტინაა სასურველი.'
+        : 'დაბალანსებული რიტმი — სტაბილური დღეა ყოველდღიური საქმეებისთვის.';
+  return { daysLived, today: cur, window, summaryKa };
+}
+
+// ==================== ELECTIONAL BEST-DAY FINDER ====================
+export const ELECTIONAL_GOALS = [
+  { id: 'haircut', labelKa: 'თმის შეჭრა', icon: '✂' },
+  { id: 'garden', labelKa: 'მებაღეობა', icon: '🌱' },
+  { id: 'new_start', labelKa: 'ახალი საქმე', icon: '🚀' },
+  { id: 'travel', labelKa: 'მოგზაურობა', icon: '✈' },
+  { id: 'finance', labelKa: 'ფინანსები', icon: '💰' }
+];
+
+export function findBestDays(startY, startM, startD, daysCount, goalId, avoidVoc, avoidRetroMercury, city) {
+  const startUtc = Date.UTC(startY, startM - 1, startD);
+  const CRIT_DAYS = new Set([9, 15, 19, 23, 29]);
+  const HC_GOOD_DAYS = new Set([5, 8, 11, 13, 14, 19, 21, 22, 23, 26, 27, 28]);
+  const HC_GOOD_SIGNS = new Set([1, 4, 5, 6, 9]);
+  const GD_FERTILE = new Set([1, 3, 6, 7, 9, 11]);
+  const START_DAYS = new Set([3, 6, 7, 10, 11, 14, 21, 24, 27, 28]);
+  const TRAVEL_SIGNS = new Set([2, 6, 8, 10]);
+  const FIN_SIGNS = new Set([1, 5, 9, 4]);
+  const matches = [];
+
+  for (let i = 0; i < daysCount; i++) {
+    const dt = new Date(startUtc + i * 86400000);
+    const y = dt.getUTCFullYear(), m = dt.getUTCMonth() + 1, d = dt.getUTCDate();
+    const info = computeLunarDay(y, m, d, city);
+    const astro = computeAstroEvents(y, m, d, city);
+    const hasDaytimeVoc = astro.voidOfCourseIntervals.some((v) => v.startMin < 22 * 60 && v.endMin > 7 * 60);
+    const isMercuryRetro = astro.retrogradePlanets.some((rp) => rp.planet.id === 'mercury');
+    if (avoidVoc && hasDaytimeVoc) continue;
+    if (avoidRetroMercury && isMercuryRetro) continue;
+
+    const ld = info.transitions.length ? info.transitions[info.transitions.length - 1].lunarDay : info.startLunarDay;
+    const sign = info.zodiacSignIndexAtNoon;
+    const signName = ZODIAC_KA[sign];
+    const waxing = info.phaseAngleDeg >= 5 && info.phaseAngleDeg <= 175;
+    const reasons = [];
+    let score = 0;
+
+    if (goalId === 'haircut') {
+      const hr = haircutRating(info);
+      if (hr === 'bad') continue;
+      score += hr === 'good' ? 4 : 1;
+      if (waxing) { score += 1; reasons.push('მზარდი მთვარე'); }
+      if (HC_GOOD_DAYS.has(ld)) reasons.push(`ხელსაყრელი ${ld}-ე დღე`);
+      if (HC_GOOD_SIGNS.has(sign)) reasons.push(`მთვარე ${signName}-ში`);
+    } else if (goalId === 'garden') {
+      const gr = gardenRating(info);
+      if (gr === 'bad') continue;
+      score += gr === 'good' ? 4 : 1;
+      if (GD_FERTILE.has(sign)) reasons.push(`ნაყოფიერი ნიშანი (${signName})`);
+      if (waxing) { score += 1; reasons.push('მზარდი ფაზა'); }
+    } else if (goalId === 'new_start') {
+      if (CRIT_DAYS.has(ld) || info.isNewMoonDay) continue;
+      if (START_DAYS.has(ld)) { score += 3; reasons.push(`ძლიერი ${ld}-ე მთვარის დღე`); }
+      if (waxing) { score += 2; reasons.push('მზარდი მთვარე'); }
+      if ([0, 1, 4, 9, 10].includes(sign)) { score += 1; reasons.push(signName); }
+    } else if (goalId === 'travel') {
+      if (CRIT_DAYS.has(ld) || info.isNewMoonDay || info.isFullMoonDay) continue;
+      if (TRAVEL_SIGNS.has(sign)) { score += 3; reasons.push(`მოძრავი ნიშანი (${signName})`); }
+      if ([6, 7, 10, 12, 21, 27].includes(ld)) { score += 2; reasons.push(`${ld}-ე მთვარის დღე`); }
+    } else if (goalId === 'finance') {
+      if (CRIT_DAYS.has(ld) || info.isNewMoonDay) continue;
+      if (FIN_SIGNS.has(sign)) { score += 3; reasons.push(`მატერიალური ნიშანი (${signName})`); }
+      if (waxing) { score += 2; reasons.push('მზარდი ფაზა'); }
+      if ([3, 8, 10, 14, 21, 24].includes(ld)) { score += 2; reasons.push(`${ld}-ე დღე`); }
+    }
+    if (isMercuryRetro) score -= 2;
+    if (hasDaytimeVoc) score -= 1;
+    if (score >= 3) {
+      matches.push({
+        y, m, d, dayInfo: info, score,
+        reasonKa: reasons.length ? [...new Set(reasons)].join(' • ') : `მთვარის ${ld}-ე დღე • ${signName}`,
+        hasDaytimeVoc, isMercuryRetro
+      });
+    }
+  }
+  matches.sort((a, b) => (b.score - a.score) || ((a.y - b.y) || (a.m - b.m) || (a.d - b.d)));
+  return matches.slice(0, 18);
+}
+
+// ==================== ECLIPSES & MONTHLY TRANSITS ====================
+export function calcEclipses(year, city, natal = null) {
+  const events = [];
+  const jdStart = julianDay(year, 1, 1, 0) - 1;
+  const jdEnd = julianDay(year + 1, 1, 1, 0) + 1;
+  const cuspDegs = natal ? natal.houses.map((h) => h.lonDeg) : null;
+  const step = 0.5;
+  let j = jdStart;
+  let prev0 = signedDiff(moonPosition(j).lonApp, sunLongitude(j));
+  let prev180 = signedDiff(moonPosition(j).lonApp - 180, sunLongitude(j));
+
+  while (j < jdEnd) {
+    const jn = j + step;
+    const cur0 = signedDiff(moonPosition(jn).lonApp, sunLongitude(jn));
+    const cur180 = signedDiff(moonPosition(jn).lonApp - 180, sunLongitude(jn));
+    for (const [isSolar, pa, pb, off] of [[true, prev0, cur0, 0], [false, prev180, cur180, 180]]) {
+      if (pa <= 0 && pb > 0 && Math.abs(pb - pa) < 30) {
+        let lo = j, hi = jn;
+        for (let k = 0; k < 18; k++) {
+          const mid = 0.5 * (lo + hi);
+          if (signedDiff(moonPosition(mid).lonApp - off, sunLongitude(mid)) < 0) lo = mid; else hi = mid;
+        }
+        const jm = 0.5 * (lo + hi);
+        const sl = sunLongitude(jm);
+        const ml = moonPosition(jm).lonApp;
+        const nl = trueNorthNodeLon(jm);
+        const dNode = Math.min(Math.abs(signedDiff(sl, nl)), Math.abs(signedDiff(sl, norm360(nl + 180))));
+        if ((isSolar && dNode <= 16.5) || (!isSolar && dNode <= 11.8)) {
+          const baseOff = getCityOffsetHoursAtDateTime(city, year, 6, 1, 12, 0);
+          let dt = jdToLocalDateTime(jm, baseOff);
+          const realOff = getCityOffsetHoursAtDateTime(city, dt.y, dt.m, dt.d, dt.h, dt.min);
+          if (realOff !== baseOff) dt = jdToLocalDateTime(jm, realOff);
+          if (dt.y === year) {
+            const eclLon = isSolar ? sl : ml;
+            const signIndex = Math.floor(eclLon / 30) % 12;
+            const subtypeKa = isSolar
+              ? (dNode <= 11.2 ? 'სრული / რგოლური' : 'ნაწილობრივი')
+              : (dNode <= 4.6 ? 'სრული' : dNode <= 9.5 ? 'ნაწილობრივი' : 'ნახევარჩრდილიანი');
+            const natalHouse = (natal && !natal.unknownTime && cuspDegs) ? natalHouseOfLon(eclLon, cuspDegs).house : null;
+            const natalContactsKa = [];
+            if (natal) {
+              for (const np of natal.planets.slice(0, 7)) {
+                const diff = Math.abs(signedDiff(eclLon, np.lonDeg));
+                const lbl = diff <= 5 ? '☌ შეერთება' : Math.abs(diff - 180) <= 5 ? '☍ ოპოზიცია' : Math.abs(diff - 90) <= 4 ? '□ კვადრატი' : null;
+                if (lbl) natalContactsKa.push(`${lbl} ${np.symbol} ${np.nameKa}`);
+              }
+            }
+            events.push({
+              y: dt.y, m: dt.m, d: dt.d, hour: dt.h, minute: dt.min,
+              isSolar, subtypeKa, lonDeg: eclLon, signIndex, formattedDeg: fmtDegInSign(eclLon),
+              natalHouse, natalContactsKa
+            });
+          }
+        }
+      }
+    }
+    prev0 = cur0; prev180 = cur180; j = jn;
+  }
+  return events.sort((a, b) => (a.m - b.m) || (a.d - b.d));
+}
+
+export function calcMonthlyTransits(natal, year, month, city) {
+  const days = daysInMonth(year, month);
+  const best = new Map();
+  const natalTargets = natal.planets.slice(0, 10);
+  const slowBodies = [
+    ['sun', '☉', 'მზე'], ['mercury', '☿', 'მერკური'], ['venus', '♀', 'ვენერა'],
+    ['mars', '♂', 'მარსი'], ['jupiter', '♃', 'იუპიტერი'], ['saturn', '♄', 'სატურნი'],
+    ['uranus', '♅', 'ურანი'], ['neptune', '♆', 'ნეპტუნი'], ['pluto', '♇', 'პლუტონი']
+  ];
+  for (let dNum = 1; dNum <= days; dNum++) {
+    const off = getCityOffsetHoursAtDateTime(city, year, month, dNum, 12, 0);
+    const jd = julianDay(year, month, dNum, 12 - off);
+    for (const [tid, tsym, tname] of slowBodies) {
+      const tlon = natalBodyLonAt(tid, jd);
+      for (const np of natalTargets) {
+        const diff = Math.abs(signedDiff(tlon, np.lonDeg));
+        for (const aDef of NATAL_ASPECT_DEFS) {
+          const orb = Math.abs(diff - aDef.angle);
+          if (orb <= 1.25) {
+            const key = `${tid}_${aDef.keySlug}_${np.id}_${Math.floor(dNum / 10)}`;
+            const om = Math.floor(orb), oMin = Math.min(59, Math.round((orb - om) * 60));
+            const hit = {
+              y: year, m: month, d: dNum,
+              aspect: {
+                planet1Id: tid, planet1Symbol: tsym, planet1NameKa: `ტრ. ${tname}`,
+                planet2Id: np.id, planet2Symbol: np.symbol, planet2NameKa: np.nameKa,
+                type: aDef, orbDeg: orb, formattedOrb: `${om}°${String(oMin).padStart(2, '0')}′`,
+                isApplying: false, lookupKey: natalAspectLookupKey(tid, aDef.keySlug, np.id)
+              }
+            };
+            const prev = best.get(key);
+            if (!prev || orb < prev.aspect.orbDeg) best.set(key, hit);
+            break;
+          }
+        }
+      }
+    }
+  }
+  return [...best.values()].sort((a, b) => (a.d - b.d) || (a.aspect.orbDeg - b.aspect.orbDeg));
 }
