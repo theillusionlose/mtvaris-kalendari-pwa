@@ -7,9 +7,11 @@ import {
   haircutRating, gardenRating,
   computePlanetarySchedule, getCurrentPlanetarySlot, computeAstroEvents,
   calcNumerology, calcCompatibility, calcDestinyWillGraph,
-  calcDestinyMatrix, calcDestinyMatrixCompat, calcNatalChart, calcHoroscopes,
+  calcDestinyMatrix, calcDestinyMatrixCompat, calcNatalChart, calcTransits,
+  calcSolarReturn, calcSynastry, calcHoroscopes,
   calcLoveYearly, calcLoveRelationship, isRedSuit, moonPhaseSvg
 } from './engines.js';
+import { openPdfExportModal } from './pdf.js';
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -25,6 +27,9 @@ async function loadJson(file) {
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const _initBirth = Storage.getActiveBirth();
+const _initBParts = (_initBirth.birthDate || '1990-05-15').split('-').map(Number);
 
 const state = {
   tab: 'calendar',
@@ -42,11 +47,7 @@ const state = {
   expandedRetro: null,
   // Numerology
   numTab: 'personal', // personal | compat | matrix
-  birth1: (() => {
-    const p = Storage.getDefaultProfile();
-    if (p) { const [y, m, d] = p.birthDate.split('-').map(Number); return { y, m, d }; }
-    return { y: 1990, m: 5, d: 15 };
-  })(),
+  birth1: { y: _initBParts[0] || 1990, m: _initBParts[1] || 5, d: _initBParts[2] || 15 },
   birth2: { y: 1992, m: 8, d: 22 },
   selCell: 1,
   dwGuideOpen: false,
@@ -55,14 +56,22 @@ const state = {
   dmFullArcana: false,
   dmSelectedChakra: null,
   dmOpenSections: { tail: true, channel: true, lineage: false, purpose: true, chakras: true, ages: false },
-  // Horoscopes
+  // Horoscopes & Astro-Seek Natal
   horoTopTab: 'five', // five | lovecards | natal
   horoSys: 'eastern',
   loveSubMode: 'personal', // personal | rel
-  natalTime: { h: 12, min: 0 },
-  natalCityId: Storage.getCity().id,
+  natalTime: { h: _initBirth.birthHour ?? 12, min: _initBirth.birthMinute ?? 0 },
+  natalCityId: _initBirth.birthCityId || 'tbilisi',
+  natalMode: 'natal', // natal | transits | solar | synastry
   natalSelectedPlanet: 'sun',
-  natalOpenSections: { planets: true, houses: false, aspects: true, elements: true },
+  natalAspSel: null,
+  natalOpenSections: { asc: false, planets: true, houses: false, aspects: true, elements: true },
+  transitDate: null,
+  transitSel: 'sun',
+  solarYear: null,
+  partner2Time: { h: 12, min: 0 },
+  partner2CityId: 'tbilisi',
+  synAspSel: null,
   // Oracles
   oracleDeck: 'iching', // iching | lenormand | angels | osho
   ichingSubTab: 'cast', // cast | library | history
@@ -104,6 +113,25 @@ function parseDateInputs(d, m, y) {
   if (!dd || !mm || !yy || yy < 1900 || yy > 2046 || mm < 1 || mm > 12) return null;
   if (dd < 1 || dd > daysInMonth(yy, mm)) return null;
   return { y: yy, m: mm, d: dd };
+}
+
+function persistActiveBirth() {
+  const b = state.birth1;
+  Storage.setActiveBirth(
+    `${b.y}-${pad2(b.m)}-${pad2(b.d)}`,
+    state.natalTime.h,
+    state.natalTime.min,
+    state.natalCityId
+  );
+}
+
+function pickProfileAsActive(p) {
+  if (!p) return;
+  const [y, m, d] = p.birthDate.split('-').map(Number);
+  state.birth1 = { y, m, d };
+  state.natalTime = { h: p.birthHour ?? 12, min: p.birthMinute ?? 0 };
+  state.natalCityId = p.birthCityId || 'tbilisi';
+  persistActiveBirth();
 }
 
 function renderNav() {
@@ -486,6 +514,7 @@ async function renderCalendar() {
         </div>
       </div>
       <div class="row">
+        <button class="icon-btn" id="btn-day-pdf" title="PDF ექსპორტი">📄</button>
         <button class="icon-btn" id="day-prev">‹</button>
         <button class="icon-btn" id="day-next">›</button>
       </div>
@@ -497,6 +526,45 @@ async function renderCalendar() {
     </div>
     ${bodyHtml}
   `;
+
+  document.getElementById('btn-day-pdf').onclick = async () => {
+    const lunarDays = await loadJson('lunar_days_ka.json');
+    const desc = lunarDays.find((x) => x.day === state.detailLunarDay);
+    const sched = computePlanetarySchedule(y, m, d, state.city);
+    const hc = haircutRating(info), gd = gardenRating(info);
+    openPdfExportModal(openModal, closeModal, () => {
+      const sections = [{
+        heading: 'ასტრონომიული შეჯამება და განრიგი',
+        body: [
+          `ფაზა: ${info.phaseNameKa} (${info.illuminationPercent}%)`,
+          `ზოდიაქო: ${ZODIAC_KA[info.zodiacSignIndexAtNoon]}`,
+          `თმის შეჭრა: ${FAV_LABEL[hc]} • მებაღეობა: ${FAV_LABEL[gd]}`,
+          `00:00-დან — მთვარის ${formatLunarDayOrdinal(info.startLunarDay)}`,
+          ...info.transitions.map((t) => `${fmtTime(t.minutes)}-დან — მთვარის ${formatLunarDayOrdinal(t.lunarDay)}${t.isNewMoon ? ' (ახალი მთვარე)' : ''}`)
+        ].join('\n')
+      }];
+      if (desc) {
+        if (desc.symbols || desc.stones) {
+          sections.push({
+            heading: `მთვარის ${formatLunarDayOrdinal(desc.day)} — სიმბოლოები და ქვები`,
+            body: `${desc.symbols ? `სიმბოლოები: ${desc.symbols}\n` : ''}${desc.stones ? `ქვები: ${desc.stones}` : ''}`.trim()
+          });
+        }
+        for (const s of desc.sections) sections.push({ heading: s.title, body: s.text });
+      }
+      sections.push({
+        heading: `პლანეტარული საათები (${state.city.nameKa})`,
+        body: sched.slots.map((s) => `• ${fmtTime(s.startMin)}–${fmtTime(s.endMin)} (${s.isDayHour ? 'დღე' : 'ღამე'}) — ${s.planet.hourTitleKa}`).join('\n')
+      });
+      return {
+        fileName: `lunar_${y}_${m}_${d}.pdf`,
+        title: `მთვარის კალენდარი — ${d} ${MONTHS_KA[m - 1]}, ${y}`,
+        subtitle: `${info.weekdayKa} • ${cityDisplayTitle(state.city)}`,
+        sections,
+        footer: 'წყარო: tragos.ru/lunar-calendar • Jean Meeus (ELP-2000)'
+      };
+    });
+  };
 
   document.getElementById('btn-back').onclick = () => { state.calView = 'days'; render(); };
   const shiftDay = (delta) => {
@@ -658,7 +726,7 @@ async function renderNumerology() {
         const [py, pm, pd] = p.birthDate.split('-');
         return `<span class="chip ${isDef ? 'active' : ''}">
           <span data-def="${p.id}">${isDef ? '★' : '☆'}</span>
-          <span data-pick="${p.birthDate}">${esc(p.name)} (${pd}.${pm}.${py})</span>
+          <span data-pick="${p.id}">${esc(p.name)} (${pd}.${pm}.${py})</span>
           <span data-del="${p.id}" style="opacity:0.7">✕</span>
         </span>`;
       }).join('')}
@@ -1035,7 +1103,10 @@ async function renderNumerology() {
   }
 
   contentEl.innerHTML = `
-    <div class="page-header"><div><h1 class="page-title">ნუმეროლოგია</h1><div class="subtitle">პითაგორა • ბედისწერის მატრიცა • შეთავსებადობა</div></div></div>
+    <div class="page-header">
+      <div><h1 class="page-title">ნუმეროლოგია</h1><div class="subtitle">პითაგორა • ბედისწერის მატრიცა • შეთავსებადობა</div></div>
+      <button class="icon-btn" id="btn-num-pdf" title="PDF ექსპორტი">📄</button>
+    </div>
     <div class="tabs">
       <button class="tab-btn ${state.numTab === 'personal' ? 'active' : ''}" data-nt="personal">პირადი</button>
       <button class="tab-btn ${state.numTab === 'compat' ? 'active' : ''}" data-nt="compat">შეთავსება</button>
@@ -1044,10 +1115,67 @@ async function renderNumerology() {
     ${body}
   `;
 
+  document.getElementById('btn-num-pdf').onclick = async () => {
+    const b1 = state.birth1;
+    if (state.numTab === 'personal') {
+      const p = calcNumerology(b1.y, b1.m, b1.d);
+      const dw = calcDestinyWillGraph(b1.y, b1.m, b1.d, now);
+      const lp = core.lifePath[p.lifePathKey];
+      const psy = core.psychoTypes[p.psychoTypeId];
+      openPdfExportModal(openModal, closeModal, () => ({
+        fileName: `numerology_${b1.y}_${b1.m}_${b1.d}.pdf`,
+        title: 'პითაგორას ნუმეროლოგია და ბედის გრაფიკი',
+        subtitle: `დაბადების თარიღი: ${pad2(b1.d)}.${pad2(b1.m)}.${b1.y}`,
+        svgMarkup: renderDestinyWillSvg(dw),
+        sections: [
+          { heading: 'პითაგორას კვადრატი', body: [1,2,3,4,5,6,7,8,9].map((d) => `${CELL_TITLES_KA[d]}: ${p.counts[d] ? String(d).repeat(p.counts[d]) : '—'}`).join(' | ') },
+          { heading: 'ფსიქომატრიცის 8 ხაზი', body: p.lines.map((l) => `• ${l.titleKa}: ${l.strength} (${l.levelKa})`).join('\n') },
+          ...(lp ? [{ heading: `ბედის რიცხვი: ${lp.title}`, body: lp.text }] : []),
+          ...(psy ? [{ heading: `ფსიქოენერგეტიკა: ${psy.title}`, body: psy.text }] : [])
+        ],
+        footer: 'წყარო: tragos.ru/numerology • ალექსანდროვის ფსიქომატრიცა'
+      }));
+    } else if (state.numTab === 'compat') {
+      const rep = calcCompatibility(b1, state.birth2);
+      openPdfExportModal(openModal, closeModal, () => ({
+        fileName: `numerology_compat_${b1.y}_${state.birth2.y}.pdf`,
+        title: 'ნუმეროლოგიური შეთავსებადობა',
+        subtitle: `${pad2(b1.d)}.${pad2(b1.m)}.${b1.y} ↔ ${pad2(state.birth2.d)}.${pad2(state.birth2.m)}.${state.birth2.y}`,
+        sections: [
+          { heading: 'საერთო შეფასება', body: `${rep.overall}% — ${rep.verdictKa}` },
+          ...rep.dims.map((dm) => ({ heading: `${dm.titleKa} (${dm.score}%)`, body: dm.text }))
+        ],
+        footer: 'ალექსანდროვის ფსიქომატრიცის წესებით'
+      }));
+    } else {
+      const dmData = await loadJson('destiny_matrix_ka.json');
+      const isCompat = state.dmMode === 'compat';
+      const dm = isCompat ? calcDestinyMatrixCompat(b1, state.birth2) : calcDestinyMatrix(b1, now);
+      const tail = dmData.karmicTails[dm.karmicTailCode];
+      const arcE = dmData.arcana[String(dm.E)];
+      openPdfExportModal(openModal, closeModal, () => ({
+        fileName: `destiny_matrix_${b1.y}_${b1.m}_${b1.d}.pdf`,
+        title: isCompat ? 'წყვილის ბედისწერის მატრიცა' : 'ბედისწერის მატრიცა',
+        subtitle: `${pad2(b1.d)}.${pad2(b1.m)}.${b1.y}`,
+        svgMarkup: renderDestinyMatrixSvg(dm, state.dmSelectedNode || 'E'),
+        sections: [
+          { heading: `ცენტრალური არკანი (${dm.E}) და დანიშნულებები`, body: `პირადი: ${dm.personalPurpose} • სოციალური: ${dm.socialPurpose} • სულიერი: ${dm.spiritualPurpose}\n` + (arcE ? `${arcE.title}: ${arcE.plus}` : '') },
+          { heading: `კარმული კუდი: ${dm.karmicTailCode}`, body: tail ? `${tail.title}\n${tail.pastLife}\n${tail.resolution}` : `კოდი: ${dm.karmicTailCode}` },
+          { heading: `სიყვარული (${dm.lovePoint}) და ფული (${dm.moneyPoint})`, body: `${dmData.arcana[String(dm.lovePoint)]?.love || ''}\n\n${dmData.arcana[String(dm.moneyPoint)]?.money || ''}`.trim() }
+        ],
+        footer: 'ნ. ლადინის 22 არკანის ბედისწერის მატრიცა'
+      }));
+    }
+  };
+
   contentEl.querySelectorAll('[data-nt]').forEach((b) => { b.onclick = () => { state.numTab = b.dataset.nt; render(); }; });
   contentEl.querySelectorAll('[data-cell]').forEach((el) => { el.onclick = () => { state.selCell = +el.dataset.cell; render(); }; });
   contentEl.querySelectorAll('[data-pick]').forEach((el) => {
-    el.onclick = () => { const [y, m, d] = el.dataset.pick.split('-').map(Number); state.birth1 = { y, m, d }; render(); };
+    el.onclick = () => {
+      const prof = profiles.find((pr) => pr.id === el.dataset.pick);
+      if (prof) pickProfileAsActive(prof);
+      render();
+    };
   });
   contentEl.querySelectorAll('[data-pick2]').forEach((el) => {
     el.onclick = () => { const [y, m, d] = el.dataset.pick2.split('-').map(Number); state.birth2 = { y, m, d }; render(); };
@@ -1074,7 +1202,11 @@ async function renderNumerology() {
     if (!dEl) return;
     const onCh = () => {
       const parsed = parseDateInputs(dEl.value, mEl.value, yEl.value);
-      if (parsed) { state[targetKey] = parsed; render(); }
+      if (parsed) {
+        state[targetKey] = parsed;
+        if (targetKey === 'birth1') persistActiveBirth();
+        render();
+      }
     };
     dEl.onchange = onCh; mEl.onchange = onCh; yEl.onchange = onCh;
   };
@@ -1233,7 +1365,7 @@ async function renderHoroscopes() {
     const active = entries[state.horoSys];
 
     body = `
-      ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-hpick="${p.birthDate}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+      ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-hpick="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
       <div class="card">
         <div class="row-between" style="margin-bottom:8px">
           <span class="bold" style="font-size:14px">დაბადების თარიღი</span>
@@ -1376,10 +1508,16 @@ async function renderHoroscopes() {
     }
     window.__openLoveCard = openCardModal;
   } else {
-    const ncData = await loadJson('natal_chart_ka.json');
-    const natalCity = CITIES.find((c) => c.id === state.natalCityId) || state.city;
+    const [ncData, fcData] = await Promise.all([
+      loadJson('astro_seek_natal_ka.json'),
+      loadJson('astro_seek_forecasts_ka.json')
+    ]);
+    const natalCity = CITIES.find((c) => c.id === state.natalCityId) || CITIES[0];
     const ch = calcNatalChart(state.birth1.y, state.birth1.m, state.birth1.d, state.natalTime.h, state.natalTime.min, natalCity);
     const offLbl = formatOffsetLabel(ch.offsetHours);
+    if (!state.transitDate) state.transitDate = { y: now.year, m: now.month, d: now.day };
+    if (!state.solarYear) state.solarYear = now.year;
+
     const collCard = (key, title, sub, inner) => {
       const open = !!state.natalOpenSections[key];
       return `<div class="card">
@@ -1391,82 +1529,234 @@ async function renderHoroscopes() {
       </div>`;
     };
 
-    const planetsInner = ch.planets.map((p) => {
-      const isSel = state.natalSelectedPlanet === p.id;
-      const signName = `${ZODIAC_SYMBOLS[p.signIndex]} ${ZODIAC_KA[p.signIndex]}`;
-      const houseLbl = p.nearNextHouse ? `${p.house} → ${p.nearNextHouse} სახლი` : `${p.house} სახლი`;
-      const ov = ncData.planetOverview?.[p.id];
-      const signText = p.id === 'sun' ? ncData.sunSigns?.[String(p.signIndex)]
-        : p.id === 'moon' ? ncData.moonSigns?.[String(p.signIndex)] : '';
-      const signHdr = p.id === 'sun' ? `მზე ${ZODIAC_KA[p.signIndex]}-ში:` : p.id === 'moon' ? `მთვარე ${ZODIAC_KA[p.signIndex]}-ში:` : '';
-      const hText = ncData.planetsInHouses?.[p.id]?.[String(p.house)];
-      const nodeHo = (p.id === 'northNode' || p.id === 'southNode') ? ncData.housesOverview?.[String(p.house)] : null;
-      return `<div class="clickable" data-nc-pl="${p.id}" style="background:${isSel ? 'rgba(9,14,28,0.78)' : 'var(--surface-elev)'};border-radius:10px;padding:9px 10px;margin-bottom:5px">
-        <div class="row-between">
-          <div class="row" style="gap:8px">
-            <span class="gold" style="font-size:17px;width:22px;text-align:center">${p.symbol}</span>
-            <div>
-              <div class="bold" style="font-size:13.5px">${p.nameKa}${p.isRetrograde ? ' (R)' : ''}</div>
-              <div class="muted" style="font-size:11.5px">${signName} ${p.formattedDeg}</div>
+    const hProfilesHtml = profiles.length
+      ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-hpick="${p.id}">${esc(p.name)}</button>`).join('')}</div>`
+      : '';
+
+    const modeChipsHtml = `
+      <div class="chips" style="margin-bottom:8px">
+        ${[['natal','ნატალური'],['transits','ტრანზიტები'],['solar','სოლარი'],['synastry','სინასტრია']].map(([k, lbl]) =>
+          `<button class="chip ${state.natalMode === k ? 'active' : ''}" data-ncm="${k}">${lbl}</button>`
+        ).join('')}
+      </div>`;
+
+    let modeBody = '';
+    if (state.natalMode === 'natal') {
+      const planetsInner = ch.planets.map((p) => {
+        const isSel = state.natalSelectedPlanet === p.id;
+        const signName = `${ZODIAC_SYMBOLS[p.signIndex]} ${ZODIAC_KA[p.signIndex]}`;
+        const houseLbl = p.nearNextHouse ? `${p.house} → ${p.nearNextHouse} სახლი` : `${p.house} სახლი`;
+        const sk = p.id === 'southNode' ? 'northNode' : p.id;
+        const ov = ncData.pointOverview?.[p.id];
+        const signText = (p.id !== 'southNode' && p.id !== 'fortune') ? ncData.planetSigns?.[sk]?.[String(p.signIndex)] : '';
+        const hText = (p.id !== 'southNode' && p.id !== 'fortune') ? ncData.planetHouses?.[sk]?.[String(p.house)] : '';
+        const ho = (p.id === 'southNode' || p.id === 'fortune') ? ncData.housesOverview?.[String(p.house)] : null;
+        return `<div class="clickable" data-nc-pl="${p.id}" style="background:${isSel ? 'rgba(9,14,28,0.78)' : 'var(--surface-elev)'};border-radius:10px;padding:9px 10px;margin-bottom:5px">
+          <div class="row-between">
+            <div class="row" style="gap:8px">
+              <span class="gold" style="font-size:17px;width:22px;text-align:center">${p.symbol}</span>
+              <div>
+                <div class="bold" style="font-size:13.5px">${p.nameKa}${p.isRetrograde ? ' (R)' : ''}</div>
+                <div class="muted" style="font-size:11.5px">${signName} ${p.formattedDeg}</div>
+              </div>
             </div>
+            <span class="bold ${isSel ? 'gold' : ''}" style="font-size:12px">${houseLbl}</span>
           </div>
-          <span class="bold ${isSel ? 'gold' : ''}" style="font-size:12px">${houseLbl}</span>
-        </div>
-        ${isSel ? `<div class="divider"></div>
-          ${ov ? `<div class="muted" style="font-size:12px;margin-bottom:6px">${esc(ov)}</div>` : ''}
-          ${signText ? `<div class="gold bold" style="font-size:12.5px">${signHdr}</div><div class="prose" style="font-size:13px;margin:2px 0 8px">${esc(signText)}</div>` : ''}
-          ${hText ? `<div class="gold bold" style="font-size:12.5px">${p.nameKa} ${p.house}-ე სახლში:</div><div class="prose" style="font-size:13px;margin-top:2px">${esc(hText)}</div>` : ''}
-          ${!hText && nodeHo ? `<div class="gold bold" style="font-size:12.5px">${esc(nodeHo.title)}:</div><div style="font-size:12.5px;margin-top:2px">${esc(nodeHo.desc)}</div>` : ''}
-        ` : ''}
-      </div>`;
-    }).join('');
-
-    const housesInner = ch.houses.map((h) => {
-      const hm = ncData.housesOverview?.[String(h.house)];
-      return `<div style="background:var(--surface-elev);border-radius:10px;padding:10px;margin-bottom:5px">
-        <div class="row-between"><span class="gold bold" style="font-size:13px">${esc(hm?.title || `${h.roman} სახლი`)}</span><span style="font-size:12.5px">${ZODIAC_SYMBOLS[h.signIndex]} ${ZODIAC_KA[h.signIndex]} ${h.formattedDeg}</span></div>
-        ${hm?.desc ? `<div class="muted" style="font-size:11.5px;margin-top:3px">${esc(hm.desc)}</div>` : ''}
-      </div>`;
-    }).join('');
-
-    const aspectsInner = ch.aspects.length
-      ? ch.aspects.map((a) => {
-          const col = a.type.nature === 'harmonious' ? 'var(--green)' : a.type.nature === 'tense' ? 'var(--coral)' : 'var(--gold)';
-          return `<div class="row-between" style="background:var(--surface-elev);border-radius:8px;padding:7px 10px;margin-bottom:4px;font-size:12.5px">
-            <span>${a.planet1Symbol} ${a.planet1NameKa} ${a.type.symbol} ${a.planet2Symbol} ${a.planet2NameKa}</span>
-            <span class="bold" style="font-size:11.5px;color:${col}">${a.type.labelKa} ${a.formattedOrb}${a.isApplying ? ' ↗' : ''}</span>
-          </div>`;
-        }).join('')
-      : '<div class="muted" style="font-size:13px">ამ კონფიგურაციაში ძირითადი ასპექტები არ ფიქსირდება.</div>';
-
-    const elementsInner = `
-      <div style="display:grid;grid-template-columns:1.35fr 1fr 1fr 1fr 1fr;font-size:10.5px;text-align:center;margin-bottom:5px">
-        <span style="text-align:left;color:var(--muted)">ჯვარი</span>
-        <span class="coral">🔥 ცეცხ.</span><span class="gold">💨 ჰაერ.</span><span style="color:var(--blue)">💧 წყალ.</span><span class="green">🌿 მიწა</span>
-      </div>
-      ${[['cardinal', 'კარდინალური'], ['fixed', 'ფიქსირებული'], ['mutable', 'მუტაბელური']].map(([k, lbl]) => `
-        <div style="display:grid;grid-template-columns:1.35fr 1fr 1fr 1fr 1fr;align-items:center;background:var(--surface-elev);border-radius:8px;padding:6px 8px;margin-bottom:4px;font-size:12px;text-align:center">
-          <span style="text-align:left">${lbl}</span>
-          ${['fire', 'air', 'water', 'earth'].map((el) => {
-            const c = ch.grid[k][el] || 0;
-            return `<span class="${c > 0 ? 'bold' : 'muted'}">${c || '—'}</span>`;
-          }).join('')}
-        </div>`).join('')}
-      <div class="gold bold" style="font-size:12.5px;margin:10px 0 4px">ტემპერამენტი ასაკობრივ პერიოდებში:</div>
-      ${ch.ageTemperaments.map((st) => {
-        const ti = ncData.temperaments?.[st.dominantId];
-        return `<div style="background:var(--surface-elev);border-radius:8px;padding:7px 10px;margin-bottom:4px">
-          <div class="row-between" style="font-size:12px"><b>${st.periodKa} (${st.planetsLabel})</b><b class="gold">${esc(ti?.title || st.dominantId)}</b></div>
-          ${ti ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(ti.desc)}</div>` : ''}
+          ${isSel ? `<div class="divider"></div>
+            ${ov ? `<div class="muted" style="font-size:12px;margin-bottom:6px">${esc(ov)}</div>` : ''}
+            ${signText ? `<div class="gold bold" style="font-size:12.5px">${p.nameKa} ${ZODIAC_KA[p.signIndex]}-ში:</div><div class="prose" style="font-size:13px;margin:2px 0 8px">${esc(signText)}</div>` : ''}
+            ${hText ? `<div class="gold bold" style="font-size:12.5px">${p.nameKa} ${p.house}-ე სახლში:</div><div class="prose" style="font-size:13px;margin-top:2px">${esc(hText)}</div>` : ''}
+            ${!hText && ho ? `<div class="gold bold" style="font-size:12.5px">${esc(ho.title)}:</div><div style="font-size:12.5px;margin-top:2px">${esc(ho.desc)}</div>` : ''}
+          ` : ''}
         </div>`;
-      }).join('')}
-    `;
+      }).join('');
+
+      const housesInner = ch.houses.map((h) => {
+        const hm = ncData.housesOverview?.[String(h.house)];
+        return `<div style="background:var(--surface-elev);border-radius:10px;padding:10px;margin-bottom:5px">
+          <div class="row-between"><span class="gold bold" style="font-size:13px">${esc(hm?.title || `${h.roman} სახლი`)}</span><span style="font-size:12.5px">${ZODIAC_SYMBOLS[h.signIndex]} ${ZODIAC_KA[h.signIndex]} ${h.formattedDeg}</span></div>
+          ${hm?.desc ? `<div class="muted" style="font-size:11.5px;margin-top:3px">${esc(hm.desc)}</div>` : ''}
+        </div>`;
+      }).join('');
+
+      const aspectsInner = ch.aspects.length
+        ? ch.aspects.map((a) => {
+            const col = a.type.nature === 'harmonious' ? 'var(--green)' : a.type.nature === 'tense' ? 'var(--coral)' : 'var(--gold)';
+            const m = ncData.natalAspects?.[a.lookupKey];
+            const exp = state.natalAspSel === a.lookupKey;
+            return `<div ${m ? `data-nc-asp="${a.lookupKey}" class="clickable"` : ''} style="background:var(--surface-elev);border-radius:8px;padding:7px 10px;margin-bottom:4px;font-size:12.5px">
+              <div class="row-between">
+                <span>${a.planet1Symbol} ${a.planet1NameKa} ${a.type.symbol} ${a.planet2Symbol} ${a.planet2NameKa}</span>
+                <span class="bold" style="font-size:11.5px;color:${col}">${a.type.labelKa} ${a.formattedOrb}${a.isApplying ? ' ↗' : ''}${m ? ' ▾' : ''}</span>
+              </div>
+              ${exp && m ? `<div class="divider"></div><div class="prose" style="font-size:12.5px">${esc(m)}</div>` : ''}
+            </div>`;
+          }).join('')
+        : '<div class="muted" style="font-size:13px">ამ კონფიგურაციაში ძირითადი ასპექტები არ ფიქსირდება.</div>';
+
+      const elementsInner = `
+        <div style="display:grid;grid-template-columns:1.35fr 1fr 1fr 1fr 1fr;font-size:10.5px;text-align:center;margin-bottom:5px">
+          <span style="text-align:left;color:var(--muted)">ჯვარი</span>
+          <span class="coral">🔥 ცეცხ.</span><span class="gold">💨 ჰაერ.</span><span style="color:var(--blue)">💧 წყალ.</span><span class="green">🌿 მიწა</span>
+        </div>
+        ${[['cardinal', 'კარდინალური'], ['fixed', 'ფიქსირებული'], ['mutable', 'მუტაბელური']].map(([k, lbl]) => `
+          <div style="display:grid;grid-template-columns:1.35fr 1fr 1fr 1fr 1fr;align-items:center;background:var(--surface-elev);border-radius:8px;padding:6px 8px;margin-bottom:4px;font-size:12px;text-align:center">
+            <span style="text-align:left">${lbl}</span>
+            ${['fire', 'air', 'water', 'earth'].map((el) => {
+              const c = ch.grid[k][el] || 0;
+              return `<span class="${c > 0 ? 'bold' : 'muted'}">${c || '—'}</span>`;
+            }).join('')}
+          </div>`).join('')}
+        <div class="gold bold" style="font-size:12.5px;margin:10px 0 4px">ტემპერამენტი ასაკობრივ პერიოდებში:</div>
+        ${ch.ageTemperaments.map((st) => {
+          const ti = ncData.temperaments?.[st.dominantId];
+          return `<div style="background:var(--surface-elev);border-radius:8px;padding:7px 10px;margin-bottom:4px">
+            <div class="row-between" style="font-size:12px"><b>${st.periodKa} (${st.planetsLabel})</b><b class="gold">${esc(ti?.title || st.dominantId)}</b></div>
+            ${ti ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(ti.desc)}</div>` : ''}
+          </div>`;
+        }).join('')}
+      `;
+
+      const ascMeaning = ncData.ascendantSigns?.[String(ch.ascSignIndex)];
+      modeBody = `
+        <div class="card">
+          <div class="row-between"><span class="gold bold" style="font-size:15px">ნატალური რუკის ბორბალი</span><span class="muted" style="font-size:11.5px">${esc(natalCity.nameKa)} • ${pad2(ch.hour)}:${pad2(ch.minute)}</span></div>
+          ${renderNatalWheelSvg(ch)}
+        </div>
+        <div class="card card-elev" style="border-color:rgba(242,206,130,0.4)">
+          <div class="grid-2" style="gap:8px;margin-bottom:8px">
+            <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">☉ მზე</div><div class="bold" style="font-size:13px">${ZODIAC_SYMBOLS[ch.sunSignIndex]} ${ZODIAC_KA[ch.sunSignIndex]}</div></div>
+            <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">☽ მთვარე</div><div class="bold" style="font-size:13px">${ZODIAC_SYMBOLS[ch.moonSignIndex]} ${ZODIAC_KA[ch.moonSignIndex]}</div></div>
+            <div class="card clickable" data-nc-sec="asc" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">ASC ასცენდენტი ▼</div><div class="bold" style="font-size:12.5px">${ZODIAC_SYMBOLS[ch.ascSignIndex]} ${ZODIAC_KA[ch.ascSignIndex]} ${ch.ascFormatted}</div></div>
+            <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">MC ზენიტი</div><div class="bold" style="font-size:12.5px">${ZODIAC_SYMBOLS[ch.mcSignIndex]} ${ZODIAC_KA[ch.mcSignIndex]} ${ch.mcFormatted}</div></div>
+          </div>
+          ${state.natalOpenSections.asc && ascMeaning ? `<div class="prose" style="background:var(--bg);padding:9px;border-radius:10px;font-size:12.5px;margin-bottom:8px">${esc(ascMeaning)}</div>` : ''}
+          <div class="muted" style="font-size:11.5px">სინთეზი: ${ZODIAC_SYMBOLS[ch.synthesisSignIndex]} ${ZODIAC_KA[ch.synthesisSignIndex]} • სახლები: ${ch.houseSystem}</div>
+        </div>
+        ${collCard('planets', `პლანეტები და წერტილები (${ch.planets.length} წერტილი)`, 'დააჭირეთ წერტილს სრული განმარტებისთვის', planetsInner)}
+        ${collCard('houses', `სახლების კუსპიდები (${ch.houseSystem}, I–XII)`, '12 ასტროლოგიური სახლი და ცხოვრების სფეროები', housesInner)}
+        ${collCard('aspects', `ასპექტები (${ch.aspects.length})`, 'დააჭირეთ ასპექტს Astro-Seek-ის განმარტებისთვის', aspectsInner)}
+        ${collCard('elements', 'სტიქიები, ჯვრები და ტემპერამენტი', `ცეცხლი ${ch.elementTotals.fire} • ჰაერი ${ch.elementTotals.air} • წყალი ${ch.elementTotals.water} • მიწა ${ch.elementTotals.earth}`, elementsInner)}
+      `;
+    } else if (state.natalMode === 'transits') {
+      const td = state.transitDate;
+      const tr = calcTransits(ch, td.y, td.m, td.d, 12, 0, natalCity);
+      modeBody = `
+        <div class="card card-elev">
+          <div class="gold bold" style="font-size:14px;margin-bottom:8px">ტრანზიტის თარიღი</div>
+          <div class="input-row">
+            <input class="field" id="tr-d" type="number" min="1" max="31" value="${td.d}" />
+            <input class="field" id="tr-m" type="number" min="1" max="12" value="${td.m}" />
+            <input class="field" id="tr-y" type="number" min="1900" max="2046" value="${td.y}" />
+          </div>
+        </div>
+        <div class="card">
+          <div class="gold bold" style="font-size:14.5px;margin-bottom:8px">ტრანზიტული პლანეტები ნატალურ სახლებში</div>
+          ${tr.transitingPlanets.map((tp) => {
+            const isSel = state.transitSel === tp.id;
+            const tm = fcData.transitHouses?.[tp.id]?.[String(tp.natalHouse)];
+            return `<div class="clickable" data-tr-pl="${tp.id}" style="background:var(--surface-elev);border-radius:10px;padding:9px 10px;margin-bottom:5px">
+              <div class="row-between">
+                <span class="bold" style="font-size:13px">${tp.symbol} ${tp.nameKa}${tp.isRetrograde ? ' (R)' : ''} — ${ZODIAC_SYMBOLS[tp.signIndex]} ${ZODIAC_KA[tp.signIndex]} ${tp.formattedDeg}</span>
+                <span class="gold bold" style="font-size:12px">${tp.natalHouse} სახლი</span>
+              </div>
+              ${isSel && tm ? `<div class="divider"></div><div class="prose" style="font-size:12.5px">${esc(tm)}</div>` : ''}
+            </div>`;
+          }).join('')}
+        </div>
+        <div class="card">
+          <div class="gold bold" style="font-size:14.5px;margin-bottom:8px">აქტიური ტრანზიტული ასპექტები (${tr.aspects.length})</div>
+          ${tr.aspects.length ? tr.aspects.map((a) => {
+            const col = a.type.nature === 'harmonious' ? 'var(--green)' : a.type.nature === 'tense' ? 'var(--coral)' : 'var(--gold)';
+            return `<div class="row-between" style="background:var(--surface-elev);border-radius:8px;padding:7px 10px;margin-bottom:4px;font-size:12px">
+              <span>Tr. ${a.planet1Symbol} ${a.planet1NameKa} ${a.type.symbol} Nat. ${a.planet2Symbol} ${a.planet2NameKa}</span>
+              <span class="bold" style="color:${col}">${a.type.labelKa} ${a.formattedOrb}</span>
+            </div>`;
+          }).join('') : '<div class="muted" style="font-size:13px">მკაცრ ორბისში ტრანზიტული ასპექტები არ ფიქსირდება.</div>'}
+        </div>
+      `;
+    } else if (state.natalMode === 'solar') {
+      const sr = calcSolarReturn(ch, state.solarYear, natalCity);
+      const sc = sr.chart;
+      const sAsc = ncData.ascendantSigns?.[String(sc.ascSignIndex)];
+      modeBody = `
+        <div class="card card-elev">
+          <div class="gold bold" style="font-size:14px;margin-bottom:8px">სოლარული დაბრუნების წელი (Solar Return)</div>
+          <div class="chips">${[now.year - 1, now.year, now.year + 1, now.year + 2].map((yr) =>
+            `<button class="chip ${state.solarYear === yr ? 'active' : ''}" data-sry="${yr}">${yr}</button>`
+          ).join('')}</div>
+          ${fcData.solarReturnOverview ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(fcData.solarReturnOverview)}</div>` : ''}
+        </div>
+        <div class="card">
+          <div class="gold bold" style="font-size:14px">ზუსტი დაბრუნება: ${pad2(sr.exactDate.d)}.${pad2(sr.exactDate.m)}.${sr.exactDate.y} • ${pad2(sr.exactHour)}:${pad2(sr.exactMinute)} (${esc(natalCity.nameKa)})</div>
+          <div style="font-size:13px;margin:6px 0">ASC: ${ZODIAC_SYMBOLS[sc.ascSignIndex]} ${ZODIAC_KA[sc.ascSignIndex]} ${sc.ascFormatted} • MC: ${ZODIAC_SYMBOLS[sc.mcSignIndex]} ${ZODIAC_KA[sc.mcSignIndex]}</div>
+          ${sAsc ? `<div class="prose" style="font-size:12.5px;margin-top:4px">${esc(sAsc)}</div>` : ''}
+        </div>
+        <div class="card">
+          ${renderNatalWheelSvg(sc)}
+        </div>
+        <div class="card">
+          <div class="gold bold" style="font-size:14px;margin-bottom:6px">სოლარული პლანეტები</div>
+          ${sc.planets.slice(0, 10).map((p) => `<div class="row-between" style="padding:4px 0;font-size:12.5px"><span>${p.symbol} ${p.nameKa} — ${ZODIAC_SYMBOLS[p.signIndex]} ${ZODIAC_KA[p.signIndex]} ${p.formattedDeg}</span><span class="gold bold">${p.house} სახლი</span></div>`).join('')}
+        </div>
+      `;
+    } else {
+      const p2City = CITIES.find((c) => c.id === state.partner2CityId) || CITIES[0];
+      const p2Ch = calcNatalChart(state.birth2.y, state.birth2.m, state.birth2.d, state.partner2Time.h, state.partner2Time.min, p2City);
+      const sy = calcSynastry(ch, p2Ch);
+      modeBody = `
+        <div class="card">
+          <div class="gold bold" style="font-size:14px;margin-bottom:6px">მეორე პირი — პარტნიორი</div>
+          ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-p2pick="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+          <div class="input-row" style="margin-bottom:8px">
+            <input class="field" id="s2-d" type="number" min="1" max="31" value="${state.birth2.d}" />
+            <input class="field" id="s2-m" type="number" min="1" max="12" value="${state.birth2.m}" />
+            <input class="field" id="s2-y" type="number" min="1900" max="2046" value="${state.birth2.y}" />
+          </div>
+          <div style="display:grid;grid-template-columns:0.8fr 0.8fr 1.6fr;gap:8px;align-items:center">
+            <input class="field" id="s2-hr" type="number" min="0" max="23" value="${state.partner2Time.h}" />
+            <input class="field" id="s2-mn" type="number" min="0" max="59" value="${state.partner2Time.min}" />
+            <button class="city-pill" id="btn-s2-city" style="height:40px;width:100%;text-align:left">📍 ${esc(p2City.nameKa)}</button>
+          </div>
+        </div>
+        <div class="card card-elev">
+          <div class="gold bold" style="font-size:14.5px;margin-bottom:8px">სინასტრიული შეჯამება</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center">
+            <div class="card" style="margin:0;padding:8px"><div class="muted" style="font-size:10.5px">☌ შეერთება</div><div class="gold bold" style="font-size:18px">${sy.conjunctionCount}</div></div>
+            <div class="card" style="margin:0;padding:8px"><div class="muted" style="font-size:10.5px">△ ჰარმონია</div><div class="green bold" style="font-size:18px">${sy.harmoniousCount}</div></div>
+            <div class="card" style="margin:0;padding:8px"><div class="muted" style="font-size:10.5px">□ დაძაბულ.</div><div class="coral bold" style="font-size:18px">${sy.tenseCount}</div></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="gold bold" style="font-size:14.5px;margin-bottom:8px">სინასტრიული ასპექტები (${sy.aspects.length})</div>
+          ${sy.aspects.map((a) => {
+            const col = a.type.nature === 'harmonious' ? 'var(--green)' : a.type.nature === 'tense' ? 'var(--coral)' : 'var(--gold)';
+            const fk = `${a.planet1Id}_${a.type.keySlug}_${a.planet2Id}`;
+            const rk = `${a.planet2Id}_${a.type.keySlug}_${a.planet1Id}`;
+            const m = fcData.synastryAspects?.[fk] || fcData.synastryAspects?.[rk];
+            const exp = state.synAspSel === fk;
+            return `<div ${m ? `data-syn-asp="${fk}" class="clickable"` : ''} style="background:var(--surface-elev);border-radius:8px;padding:7px 10px;margin-bottom:4px;font-size:12px">
+              <div class="row-between">
+                <span>A ${a.planet1Symbol} ${a.planet1NameKa} ${a.type.symbol} B ${a.planet2Symbol} ${a.planet2NameKa}</span>
+                <span class="bold" style="color:${col}">${a.type.labelKa} ${a.formattedOrb}${m ? ' ▾' : ''}</span>
+              </div>
+              ${exp && m ? `<div class="divider"></div><div class="prose" style="font-size:12.5px">${esc(m)}</div>` : ''}
+            </div>`;
+          }).join('')}
+        </div>
+        <div class="card">
+          <div class="gold bold" style="font-size:14.5px;margin-bottom:6px">პარტნიორის პლანეტები თქვენს სახლებში</div>
+          ${sy.overlays.map((ov) => `<div class="row-between" style="padding:4px 0;font-size:12.5px"><span>${ov.partner2Symbol} ${ov.partner2NameKa} (${ZODIAC_SYMBOLS[ov.signIndex]} ${ov.formattedDeg})</span><span class="gold bold">→ ${ov.inPartner1House} სახლი</span></div>`).join('')}
+        </div>
+      `;
+    }
 
     body = `
-      ${profilesHtml}
+      ${modeChipsHtml}
+      ${hProfilesHtml}
       <div class="card">
         <div class="row-between" style="margin-bottom:8px">
-          <span class="bold" style="font-size:14.5px">დაბადების მონაცემები</span>
+          <span class="bold" style="font-size:14.5px">${state.natalMode === 'synastry' ? 'პირველი პირი — დაბადების მონაცემები' : 'დაბადების მონაცემები'}</span>
           <button class="chip active" id="btn-h-save-prof" style="padding:4px 9px">+ შენახვა</button>
         </div>
         <div class="input-row" style="margin-bottom:8px">
@@ -1480,32 +1770,16 @@ async function renderHoroscopes() {
           <button class="city-pill" id="btn-nc-city" style="height:40px;width:100%;text-align:left">📍 ${esc(natalCity.nameKa)} • ${offLbl}</button>
         </div>
       </div>
-
-      <div class="card">
-        <div class="row-between"><span class="gold bold" style="font-size:15px">ნატალური რუკის ბორბალი</span><span class="muted" style="font-size:11.5px">${esc(natalCity.nameKa)} • ${pad2(ch.hour)}:${pad2(ch.minute)}</span></div>
-        ${renderNatalWheelSvg(ch)}
-      </div>
-
-      <div class="card card-elev" style="border-color:rgba(242,206,130,0.4)">
-        <div class="grid-2" style="gap:8px;margin-bottom:8px">
-          <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">☉ მზე</div><div class="bold" style="font-size:13px">${ZODIAC_SYMBOLS[ch.sunSignIndex]} ${ZODIAC_KA[ch.sunSignIndex]}</div></div>
-          <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">☽ მთვარე</div><div class="bold" style="font-size:13px">${ZODIAC_SYMBOLS[ch.moonSignIndex]} ${ZODIAC_KA[ch.moonSignIndex]}</div></div>
-          <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">ASC ასცენდენტი</div><div class="bold" style="font-size:12.5px">${ZODIAC_SYMBOLS[ch.ascSignIndex]} ${ZODIAC_KA[ch.ascSignIndex]} ${ch.ascFormatted}</div></div>
-          <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">MC ზენიტი</div><div class="bold" style="font-size:12.5px">${ZODIAC_SYMBOLS[ch.mcSignIndex]} ${ZODIAC_KA[ch.mcSignIndex]} ${ch.mcFormatted}</div></div>
-        </div>
-        <div class="muted" style="font-size:11.5px">სინთეზის ნიშანი: ${ZODIAC_SYMBOLS[ch.synthesisSignIndex]} ${ZODIAC_KA[ch.synthesisSignIndex]} • სახლები: ${ch.houseSystem}</div>
-      </div>
-
-      ${collCard('planets', 'პლანეტები ნიშნებსა და სახლებში (12 წერტილი)', 'დააჭირეთ პლანეტას სრული განმარტებისთვის', planetsInner)}
-      ${collCard('houses', `სახლების კუსპიდები (${ch.houseSystem}, I–XII)`, '12 ასტროლოგიური სახლი და ცხოვრების სფეროები', housesInner)}
-      ${collCard('aspects', `ასპექტები (${ch.aspects.length})`, 'შეერთება • სექსტილი • კვადრატი • ტრინი • ოპოზიცია', aspectsInner)}
-      ${collCard('elements', 'სტიქიები, ჯვრები და ტემპერამენტი', `ცეცხლი ${ch.elementTotals.fire} • ჰაერი ${ch.elementTotals.air} • წყალი ${ch.elementTotals.water} • მიწა ${ch.elementTotals.earth}`, elementsInner)}
-      <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">განმარტებები: tragos.ru/astrology/natal-chart (პლანეტები სახლებში, მზე და მთვარე ნიშნებში) • გამოთვლა: JPL J2000 / Jean Meeus / Placidus</div>
+      ${modeBody}
+      <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">განმარტებები: astro-seek.com • ეფემერიდები: JPL J2000 / NASA SBDB (ქირონი) • Placidus</div>
     `;
   }
 
   contentEl.innerHTML = `
-    <div class="page-header"><div><h1 class="page-title">ჰოროსკოპი და ბარათები</h1><div class="subtitle">5 ჰოროსკოპი • ბედის ბარათები • ნატალური რუკა</div></div></div>
+    <div class="page-header">
+      <div><h1 class="page-title">ჰოროსკოპი და ბარათები</h1><div class="subtitle">5 ჰოროსკოპი • ბედის ბარათები • ნატალური რუკა</div></div>
+      <button class="icon-btn" id="btn-horo-pdf" title="PDF ექსპორტი">📄</button>
+    </div>
     <div class="tabs">
       <button class="tab-btn ${state.horoTopTab === 'five' ? 'active' : ''}" data-ht="five" style="font-size:12px">5 ჰოროსკოპი</button>
       <button class="tab-btn ${state.horoTopTab === 'lovecards' ? 'active' : ''}" data-ht="lovecards" style="font-size:12px">ბედის ბარათები</button>
@@ -1514,9 +1788,150 @@ async function renderHoroscopes() {
     ${body}
   `;
 
+  document.getElementById('btn-horo-pdf').onclick = async () => {
+    const b1 = state.birth1;
+    if (state.horoTopTab === 'five') {
+      const [eastern, druid, mayan, runes, taro] = await Promise.all([
+        loadJson('horo_eastern_ka.json'), loadJson('horo_druid_ka.json'),
+        loadJson('horo_mayan_ka.json'), loadJson('horo_runes_ka.json'), loadJson('horo_taro_ka.json')
+      ]);
+      const r = calcHoroscopes(b1.y, b1.m, b1.d);
+      openPdfExportModal(openModal, closeModal, () => ({
+        fileName: `horoscopes_${b1.y}_${b1.m}_${b1.d}.pdf`,
+        title: `5 ჰოროსკოპი — ${pad2(b1.d)}.${pad2(b1.m)}.${b1.y}`,
+        subtitle: 'აღმოსავლური • დრუიდები • მაია • რუნები • ტარო',
+        sections: [
+          { heading: '🐉 აღმოსავლური', body: r.easternErrorKa || `${eastern[r.easternIndex]?.title || ''}\n\n${eastern[r.easternIndex]?.text || ''}` },
+          { heading: '🌳 დრუიდები', body: r.druidErrorKa || `${druid[r.druidSlug]?.title || ''}\n\n${druid[r.druidSlug]?.text || ''}` },
+          { heading: '☀ მაია', body: r.mayanErrorKa || `${mayan[r.mayanOffset]?.title || ''}\n\n${mayan[r.mayanOffset]?.text || ''}` },
+          { heading: 'ᛟ რუნები', body: r.runeErrorKa || `${runes[r.runeIndex]?.title || ''}\n\n${runes[r.runeIndex]?.text || ''}` },
+          { heading: '🃏 ტარო', body: `${taro[r.taroIndex]?.title || ''}\n\n${taro[r.taroIndex]?.text || ''}` }
+        ],
+        footer: 'წყარო: tragos.ru/horoscopes • მთვარის კალენდარი'
+      }));
+    } else if (state.horoTopTab === 'lovecards') {
+      const cards = await loadJson('lovecards_ka.json');
+      const bySv = Object.fromEntries(cards.map((c) => [c.sv, c]));
+      openPdfExportModal(openModal, closeModal, () => {
+        if (state.loveSubMode === 'personal') {
+          const sp = calcLoveYearly(b1, now);
+          const bc = bySv[sp.birthSv], dc = bySv[sp.dailySv];
+          return {
+            fileName: `lovecards_${b1.y}_${b1.m}_${b1.d}.pdf`,
+            title: 'ბედის და სიყვარულის ბარათები',
+            subtitle: `${pad2(b1.d)}.${pad2(b1.m)}.${b1.y}`,
+            sections: [
+              { heading: `დაბადების ბარათი: ${bc.code} — ${bc.title}`, body: bc.text },
+              { heading: `დღის ბარათი: ${dc.code} — ${dc.title}`, body: dc.text },
+              { heading: 'წლის 52-დღიანი პერიოდები', body: sp.periods.map((pr) => `• ${pr.nameKa} (${pr.startStr}–${pr.endStr}): ${bySv[pr.cardSv]?.code || ''} ${bySv[pr.cardSv]?.title || ''}`).join('\n') }
+            ],
+            footer: 'წყარო: tragos.ru/lovecards • Robert Camp'
+          };
+        }
+        const rel = calcLoveRelationship(b1, state.birth2);
+        const c1 = bySv[rel.sv1], c2 = bySv[rel.sv2];
+        return {
+          fileName: `lovecards_rel_${b1.y}.pdf`,
+          title: `ურთიერთობის ბარათები (${rel.score}%)`,
+          subtitle: `${pad2(b1.d)}.${pad2(b1.m)}.${b1.y} ↔ ${pad2(state.birth2.d)}.${pad2(state.birth2.m)}.${state.birth2.y}`,
+          sections: [{ heading: `${rel.titleKa} (${c1.code} ↔ ${c2.code})`, body: rel.text }],
+          footer: 'წყარო: tragos.ru/lovecards • Robert Camp'
+        };
+      });
+    } else {
+      const [ncData, fcData] = await Promise.all([
+        loadJson('astro_seek_natal_ka.json'),
+        loadJson('astro_seek_forecasts_ka.json')
+      ]);
+      const natalCity = CITIES.find((c) => c.id === state.natalCityId) || CITIES[0];
+      const ch = calcNatalChart(b1.y, b1.m, b1.d, state.natalTime.h, state.natalTime.min, natalCity);
+      openPdfExportModal(openModal, closeModal, () => {
+        if (state.natalMode === 'natal') {
+          return {
+            fileName: `natal_${b1.y}_${b1.m}_${b1.d}.pdf`,
+            title: 'ნატალური რუკა (Astro-Seek)',
+            subtitle: `${pad2(b1.d)}.${pad2(b1.m)}.${b1.y} ${pad2(ch.hour)}:${pad2(ch.minute)} (${natalCity.nameKa})`,
+            svgMarkup: renderNatalWheelSvg(ch),
+            sections: [
+              { heading: 'ძირითადი პოზიციები', body: `☉ მზე: ${ZODIAC_KA[ch.sunSignIndex]}\n☽ მთვარე: ${ZODIAC_KA[ch.moonSignIndex]}\nASC: ${ZODIAC_KA[ch.ascSignIndex]} ${ch.ascFormatted}\nMC: ${ZODIAC_KA[ch.mcSignIndex]} ${ch.mcFormatted}` },
+              ...(ncData.ascendantSigns?.[String(ch.ascSignIndex)] ? [{ heading: `ასცენდენტი ${ZODIAC_KA[ch.ascSignIndex]}-ში`, body: ncData.ascendantSigns[String(ch.ascSignIndex)] }] : []),
+              ...ch.planets.map((p) => {
+                const sk = p.id === 'southNode' ? 'northNode' : p.id;
+                const st = (p.id !== 'southNode' && p.id !== 'fortune') ? ncData.planetSigns?.[sk]?.[String(p.signIndex)] : '';
+                const ht = (p.id !== 'southNode' && p.id !== 'fortune') ? ncData.planetHouses?.[sk]?.[String(p.house)] : '';
+                return { heading: `${p.symbol} ${p.nameKa} (${ZODIAC_KA[p.signIndex]} ${p.formattedDeg}, ${p.house} სახლი)`, body: [st, ht].filter(Boolean).join('\n\n') };
+              })
+            ],
+            footer: 'წყარო: astro-seek.com • Placidus / JPL J2000'
+          };
+        }
+        if (state.natalMode === 'transits') {
+          const td = state.transitDate || { y: now.year, m: now.month, d: now.day };
+          const tr = calcTransits(ch, td.y, td.m, td.d, 12, 0, natalCity);
+          return {
+            fileName: `transits_${td.y}_${td.m}_${td.d}.pdf`,
+            title: 'ასტროლოგიური ტრანზიტები',
+            subtitle: `თარიღი: ${pad2(td.d)}.${pad2(td.m)}.${td.y}`,
+            sections: [
+              { heading: 'ტრანზიტული პლანეტები სახლებში', body: tr.transitingPlanets.map((tp) => `• ${tp.nameKa} (${ZODIAC_KA[tp.signIndex]} ${tp.formattedDeg}) → ${tp.natalHouse} სახლი\n${fcData.transitHouses?.[tp.id]?.[String(tp.natalHouse)] || ''}`).join('\n\n') },
+              { heading: 'აქტიური ასპექტები', body: tr.aspects.map((a) => `• Tr. ${a.planet1NameKa} ${a.type.labelKa} Nat. ${a.planet2NameKa} (${a.formattedOrb})`).join('\n') }
+            ],
+            footer: 'წყარო: astro-seek.com • მთვარის კალენდარი'
+          };
+        }
+        if (state.natalMode === 'solar') {
+          const sr = calcSolarReturn(ch, state.solarYear || now.year, natalCity);
+          return {
+            fileName: `solar_${sr.targetYear}.pdf`,
+            title: `სოლარული დაბრუნება ${sr.targetYear}`,
+            subtitle: `${pad2(sr.exactDate.d)}.${pad2(sr.exactDate.m)}.${sr.exactDate.y} ${pad2(sr.exactHour)}:${pad2(sr.exactMinute)}`,
+            svgMarkup: renderNatalWheelSvg(sr.chart),
+            sections: [
+              { heading: `სოლარული ASC: ${ZODIAC_KA[sr.chart.ascSignIndex]}`, body: ncData.ascendantSigns?.[String(sr.chart.ascSignIndex)] || '' },
+              { heading: 'სოლარული პლანეტები', body: sr.chart.planets.slice(0, 10).map((p) => `• ${p.nameKa}: ${ZODIAC_KA[p.signIndex]} ${p.formattedDeg} • ${p.house} სახლი`).join('\n') }
+            ],
+            footer: 'წყარო: astro-seek.com • მთვარის კალენდარი'
+          };
+        }
+        const p2City = CITIES.find((c) => c.id === state.partner2CityId) || CITIES[0];
+        const p2Ch = calcNatalChart(state.birth2.y, state.birth2.m, state.birth2.d, state.partner2Time.h, state.partner2Time.min, p2City);
+        const sy = calcSynastry(ch, p2Ch);
+        return {
+          fileName: `synastry_${b1.y}_${state.birth2.y}.pdf`,
+          title: 'სინასტრია — წყვილის თავსებადობა',
+          subtitle: `${pad2(b1.d)}.${pad2(b1.m)}.${b1.y} ↔ ${pad2(state.birth2.d)}.${pad2(state.birth2.m)}.${state.birth2.y}`,
+          sections: [
+            { heading: 'შეჯამება', body: `☌ ${sy.conjunctionCount} • △ ${sy.harmoniousCount} • □ ${sy.tenseCount}` },
+            { heading: 'სინასტრიული ასპექტები', body: sy.aspects.map((a) => `• A ${a.planet1NameKa} ${a.type.labelKa} B ${a.planet2NameKa} (${a.formattedOrb})`).join('\n') }
+          ],
+          footer: 'წყარო: astro-seek.com • მთვარის კალენდარი'
+        };
+      });
+    }
+  };
+
   contentEl.querySelectorAll('[data-ht]').forEach((b) => { b.onclick = () => { state.horoTopTab = b.dataset.ht; render(); }; });
-  contentEl.querySelectorAll('[data-hsys]').forEach((el) => { el.onclick = () => { state.horoSys = el.dataset.hsys; render(); }; });
-  contentEl.querySelectorAll('[data-hpick]').forEach((b) => { b.onclick = () => { const [y, m, d] = b.dataset.hpick.split('-').map(Number); state.birth1 = { y, m, d }; render(); }; });
+  contentEl.querySelectorAll('[data-ncm]').forEach((b) => { state.natalMode = b.dataset.ncm; render(); });
+  contentEl.querySelectorAll('[data-hsys]').forEach((el) => { state.horoSys = el.dataset.hsys; render(); });
+  contentEl.querySelectorAll('[data-hpick]').forEach((b) => {
+    b.onclick = () => {
+      const prof = profiles.find((pr) => pr.id === b.dataset.hpick);
+      if (prof) pickProfileAsActive(prof);
+      render();
+    };
+  });
+  contentEl.querySelectorAll('[data-p2pick]').forEach((b) => {
+    b.onclick = () => {
+      const prof = profiles.find((pr) => pr.id === b.dataset.p2pick);
+      if (prof) {
+        const [py, pm, pd] = prof.birthDate.split('-').map(Number);
+        state.birth2 = { y: py, m: pm, d: pd };
+        state.partner2Time = { h: prof.birthHour ?? 12, min: prof.birthMinute ?? 0 };
+        state.partner2CityId = prof.birthCityId || 'tbilisi';
+      }
+      render();
+    };
+  });
   contentEl.querySelectorAll('[data-lm]').forEach((b) => { b.onclick = () => { state.loveSubMode = b.dataset.lm; render(); }; });
   contentEl.querySelectorAll('[data-lcard]').forEach((el) => { el.onclick = () => window.__openLoveCard?.(+el.dataset.lcard); });
   contentEl.querySelectorAll('[data-nc-sec]').forEach((el) => {
@@ -1525,6 +1940,25 @@ async function renderHoroscopes() {
   contentEl.querySelectorAll('[data-nc-pl]').forEach((el) => {
     el.onclick = () => { const id = el.dataset.ncPl; state.natalSelectedPlanet = state.natalSelectedPlanet === id ? '' : id; render(); };
   });
+  contentEl.querySelectorAll('[data-nc-asp]').forEach((el) => {
+    el.onclick = () => { const k = el.dataset.ncAsp; state.natalAspSel = state.natalAspSel === k ? null : k; render(); };
+  });
+  contentEl.querySelectorAll('[data-tr-pl]').forEach((el) => {
+    el.onclick = () => { const k = el.dataset.trPl; state.transitSel = state.transitSel === k ? '' : k; render(); };
+  });
+  contentEl.querySelectorAll('[data-sry]').forEach((b) => {
+    b.onclick = () => { state.solarYear = +b.dataset.sry; render(); };
+  });
+  contentEl.querySelectorAll('[data-syn-asp]').forEach((el) => {
+    el.onclick = () => { const k = el.dataset.synAsp; state.synAspSel = state.synAspSel === k ? null : k; render(); };
+  });
+
+  const trD = document.getElementById('tr-d');
+  if (trD) {
+    const trM = document.getElementById('tr-m'), trY = document.getElementById('tr-y');
+    const onTr = () => { const p = parseDateInputs(trD.value, trM.value, trY.value); if (p) { state.transitDate = p; render(); } };
+    trD.onchange = onTr; trM.onchange = onTr; trY.onchange = onTr;
+  }
 
   const ncHr = document.getElementById('nc-hr'), ncMn = document.getElementById('nc-mn');
   if (ncHr && ncMn) {
@@ -1532,41 +1966,58 @@ async function renderHoroscopes() {
       const hh = parseInt(ncHr.value, 10), mm = parseInt(ncMn.value, 10);
       if (!Number.isNaN(hh) && hh >= 0 && hh <= 23 && !Number.isNaN(mm) && mm >= 0 && mm <= 59) {
         state.natalTime = { h: hh, min: mm };
+        persistActiveBirth();
         render();
       }
     };
     ncHr.onchange = onT; ncMn.onchange = onT;
   }
-  const ncCityBtn = document.getElementById('btn-nc-city');
-  if (ncCityBtn) {
-    ncCityBtn.onclick = () => {
-      const renderNcList = (q) => {
-        const s = (q || '').trim().toLowerCase();
-        return CITIES.filter((c) => !s || c.nameKa.toLowerCase().includes(s) || c.id.toLowerCase().includes(s)).map((c) => {
-          const act = c.id === state.natalCityId;
-          return `<div class="row-between clickable" data-ncc="${c.id}" style="padding:10px;border-radius:10px;margin-bottom:4px;background:${act ? 'rgba(242,206,130,0.16)' : 'transparent'}">
-            <span class="${act ? 'gold bold' : ''}">${esc(c.nameKa)}</span>
-          </div>`;
-        }).join('');
-      };
-      openModal(`
-        <div class="bold" style="font-size:17px;margin-bottom:8px">დაბადების ქალაქი</div>
-        <input class="field" id="nc-city-search" type="search" placeholder="ქალაქის ძებნა..." style="margin-bottom:8px" />
-        <div id="nc-city-list" style="max-height:55vh;overflow-y:auto">${renderNcList('')}</div>
-        <button class="btn-primary" style="margin-top:10px" id="m-close">დახურვა</button>
-      `);
-      const bindNcClicks = () => {
-        modalBox.querySelectorAll('[data-ncc]').forEach((el) => {
-          el.onclick = () => { state.natalCityId = el.dataset.ncc; closeModal(); render(); };
-        });
-      };
-      bindNcClicks();
-      document.getElementById('nc-city-search').oninput = (e) => {
-        document.getElementById('nc-city-list').innerHTML = renderNcList(e.target.value);
-        bindNcClicks();
-      };
-      document.getElementById('m-close').onclick = closeModal;
+  const openCityModalFor = (onPick) => {
+    const renderNcList = (q) => {
+      const s = (q || '').trim().toLowerCase();
+      return CITIES.filter((c) => !s || c.nameKa.toLowerCase().includes(s) || c.id.toLowerCase().includes(s)).map((c) =>
+        `<div class="row-between clickable" data-ncc="${c.id}" style="padding:10px;border-radius:10px;margin-bottom:4px">
+          <span>${esc(c.nameKa)}</span>
+        </div>`
+      ).join('');
     };
+    openModal(`
+      <div class="bold" style="font-size:17px;margin-bottom:8px">დაბადების ქალაქი</div>
+      <input class="field" id="nc-city-search" type="search" placeholder="ქალაქის ძებნა..." style="margin-bottom:8px" />
+      <div id="nc-city-list" style="max-height:55vh;overflow-y:auto">${renderNcList('')}</div>
+      <button class="btn-primary" style="margin-top:10px" id="m-close">დახურვა</button>
+    `);
+    const bindNcClicks = () => {
+      modalBox.querySelectorAll('[data-ncc]').forEach((el) => {
+        el.onclick = () => { onPick(el.dataset.ncc); closeModal(); render(); };
+      });
+    };
+    bindNcClicks();
+    document.getElementById('nc-city-search').oninput = (e) => {
+      document.getElementById('nc-city-list').innerHTML = renderNcList(e.target.value);
+      bindNcClicks();
+    };
+    document.getElementById('m-close').onclick = closeModal;
+  };
+  const ncCityBtn = document.getElementById('btn-nc-city');
+  if (ncCityBtn) ncCityBtn.onclick = () => openCityModalFor((cid) => { state.natalCityId = cid; persistActiveBirth(); });
+  const s2CityBtn = document.getElementById('btn-s2-city');
+  if (s2CityBtn) s2CityBtn.onclick = () => openCityModalFor((cid) => { state.partner2CityId = cid; });
+
+  const s2d = document.getElementById('s2-d');
+  if (s2d) {
+    const s2m = document.getElementById('s2-m'), s2y = document.getElementById('s2-y');
+    const s2h = document.getElementById('s2-hr'), s2mn = document.getElementById('s2-mn');
+    const onS2D = () => { const p = parseDateInputs(s2d.value, s2m.value, s2y.value); if (p) { state.birth2 = p; render(); } };
+    s2d.onchange = onS2D; s2m.onchange = onS2D; s2y.onchange = onS2D;
+    const onS2T = () => {
+      const hh = parseInt(s2h.value, 10), mm = parseInt(s2mn.value, 10);
+      if (!Number.isNaN(hh) && hh >= 0 && hh <= 23 && !Number.isNaN(mm) && mm >= 0 && mm <= 59) {
+        state.partner2Time = { h: hh, min: mm };
+        render();
+      }
+    };
+    s2h.onchange = onS2T; s2mn.onchange = onS2T;
   }
 
   const hSaveBtn = document.getElementById('btn-h-save-prof');
@@ -1575,7 +2026,7 @@ async function renderHoroscopes() {
   const hd = document.getElementById('h-d1');
   if (hd) {
     const hm = document.getElementById('h-m1'), hy = document.getElementById('h-y1');
-    const onCh = () => { const p = parseDateInputs(hd.value, hm.value, hy.value); if (p) { state.birth1 = p; render(); } };
+    const onCh = () => { const p = parseDateInputs(hd.value, hm.value, hy.value); if (p) { state.birth1 = p; persistActiveBirth(); render(); } };
     hd.onchange = onCh; hm.onchange = onCh; hy.onchange = onCh;
   }
   const ld = document.getElementById('l-d2');
@@ -1940,9 +2391,10 @@ function openCityModal() {
 }
 
 function openSaveProfileModal(birth) {
+  const cObj = CITIES.find((c) => c.id === state.natalCityId) || state.city;
   openModal(`
     <div class="gold bold" style="font-size:17px;margin-bottom:6px">პროფილის შენახვა</div>
-    <div class="muted" style="font-size:13px;margin-bottom:10px">თარიღი: ${pad2(birth.d)}.${pad2(birth.m)}.${birth.y}</div>
+    <div class="muted" style="font-size:13px;margin-bottom:10px">თარიღი: ${pad2(birth.d)}.${pad2(birth.m)}.${birth.y} • ${pad2(state.natalTime.h)}:${pad2(state.natalTime.min)} • ${esc(cObj.nameKa)}</div>
     <input class="field" id="m-prof-name" placeholder="სახელი (მაგ. ჩემი, ნინო...)" style="margin-bottom:12px" />
     <div class="input-row">
       <button class="btn-outline" id="m-cancel">გაუქმება</button>
@@ -1953,7 +2405,8 @@ function openSaveProfileModal(birth) {
   document.getElementById('m-save').onclick = () => {
     const nm = document.getElementById('m-prof-name').value.trim();
     if (nm) {
-      Storage.addProfile(nm, `${birth.y}-${pad2(birth.m)}-${pad2(birth.d)}`);
+      Storage.addProfile(nm, `${birth.y}-${pad2(birth.m)}-${pad2(birth.d)}`, state.natalTime.h, state.natalTime.min, state.natalCityId);
+      persistActiveBirth();
       closeModal(); render();
     }
   };

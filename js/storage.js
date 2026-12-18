@@ -114,9 +114,21 @@ const KEYS = {
   city: 'mk_city_id',
   profiles: 'mk_profiles',
   defaultProfile: 'mk_default_profile',
+  activeBirth: 'mk_active_birth',
   dreams: 'mk_dreams',
   iching: 'mk_iching'
 };
+
+function normProfile(p) {
+  return {
+    id: p.id,
+    name: p.name,
+    birthDate: p.birthDate,
+    birthHour: Number.isFinite(+p.birthHour) ? Math.max(0, Math.min(23, Math.trunc(+p.birthHour))) : 12,
+    birthMinute: Number.isFinite(+p.birthMinute) ? Math.max(0, Math.min(59, Math.trunc(+p.birthMinute))) : 0,
+    birthCityId: p.birthCityId || 'tbilisi'
+  };
+}
 
 export const Storage = {
   getCity() {
@@ -127,7 +139,7 @@ export const Storage = {
     localStorage.setItem(KEYS.city, city.id);
   },
   getProfiles() {
-    try { return JSON.parse(localStorage.getItem(KEYS.profiles) || '[]'); } catch { return []; }
+    try { return JSON.parse(localStorage.getItem(KEYS.profiles) || '[]').map(normProfile); } catch { return []; }
   },
   getDefaultProfileId() {
     return localStorage.getItem(KEYS.defaultProfile) || null;
@@ -142,12 +154,15 @@ export const Storage = {
     if (id) localStorage.setItem(KEYS.defaultProfile, id);
     else localStorage.removeItem(KEYS.defaultProfile);
   },
-  addProfile(name, birthDateStr) {
+  addProfile(name, birthDateStr, birthHour = 12, birthMinute = 0, birthCityId = 'tbilisi') {
     const list = this.getProfiles();
     const id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
-    list.push({ id, name: name.trim(), birthDate: birthDateStr });
+    const prof = normProfile({ id, name: name.trim(), birthDate: birthDateStr, birthHour, birthMinute, birthCityId });
+    list.push(prof);
     localStorage.setItem(KEYS.profiles, JSON.stringify(list));
     if (list.length === 1 || !this.getDefaultProfileId()) this.setDefaultProfile(id);
+    const [y, m, d] = birthDateStr.split('-').map(Number);
+    this.setActiveBirth({ y, m, d, h: prof.birthHour, min: prof.birthMinute, cityId: prof.birthCityId });
     return list;
   },
   deleteProfile(id) {
@@ -155,6 +170,33 @@ export const Storage = {
     localStorage.setItem(KEYS.profiles, JSON.stringify(list));
     if (this.getDefaultProfileId() === id) this.setDefaultProfile(list[0]?.id || null);
     return list;
+  },
+  getActiveBirth() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(KEYS.activeBirth) || 'null');
+      if (raw && raw.y && raw.m && raw.d) {
+        return {
+          y: +raw.y, m: +raw.m, d: +raw.d,
+          h: Number.isFinite(+raw.h) ? Math.max(0, Math.min(23, Math.trunc(+raw.h))) : 12,
+          min: Number.isFinite(+raw.min) ? Math.max(0, Math.min(59, Math.trunc(+raw.min))) : 0,
+          cityId: raw.cityId || 'tbilisi'
+        };
+      }
+    } catch { /* ignore */ }
+    const def = this.getDefaultProfile();
+    if (def) {
+      const [y, m, d] = def.birthDate.split('-').map(Number);
+      return { y, m, d, h: def.birthHour, min: def.birthMinute, cityId: def.birthCityId };
+    }
+    return { y: 1990, m: 5, d: 15, h: 12, min: 0, cityId: 'tbilisi' };
+  },
+  setActiveBirth(b) {
+    localStorage.setItem(KEYS.activeBirth, JSON.stringify({
+      y: b.y, m: b.m, d: b.d,
+      h: Math.max(0, Math.min(23, Math.trunc(b.h ?? 12))),
+      min: Math.max(0, Math.min(59, Math.trunc(b.min ?? 0))),
+      cityId: b.cityId || 'tbilisi'
+    }));
   },
   getDreams() {
     try { return JSON.parse(localStorage.getItem(KEYS.dreams) || '[]'); } catch { return []; }

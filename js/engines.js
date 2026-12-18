@@ -1060,11 +1060,11 @@ const NATAL_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'
 const SIGN_ELEMENT = ['fire', 'earth', 'air', 'water', 'fire', 'earth', 'air', 'water', 'fire', 'earth', 'air', 'water'];
 const SIGN_MODALITY = ['cardinal', 'fixed', 'mutable', 'cardinal', 'fixed', 'mutable', 'cardinal', 'fixed', 'mutable', 'cardinal', 'fixed', 'mutable'];
 const NATAL_ASPECT_DEFS = [
-  { id: 'CONJUNCTION', labelKa: 'შეერთება', symbol: '☌', angle: 0, orb: 8, nature: 'conjunction' },
-  { id: 'SEXTILE', labelKa: 'სექსტილი', symbol: '⚹', angle: 60, orb: 6, nature: 'harmonious' },
-  { id: 'SQUARE', labelKa: 'კვადრატი', symbol: '□', angle: 90, orb: 7, nature: 'tense' },
-  { id: 'TRINE', labelKa: 'ტრინი', symbol: '△', angle: 120, orb: 7, nature: 'harmonious' },
-  { id: 'OPPOSITION', labelKa: 'ოპოზიცია', symbol: '☍', angle: 180, orb: 8, nature: 'tense' }
+  { id: 'CONJUNCTION', keySlug: 'conjunction', labelKa: 'შეერთება', symbol: '☌', angle: 0, orb: 8, nature: 'conjunction' },
+  { id: 'SEXTILE', keySlug: 'sextile', labelKa: 'სექსტილი', symbol: '⚹', angle: 60, orb: 6, nature: 'harmonious' },
+  { id: 'SQUARE', keySlug: 'square', labelKa: 'კვადრატი', symbol: '□', angle: 90, orb: 7, nature: 'tense' },
+  { id: 'TRINE', keySlug: 'trine', labelKa: 'ტრინი', symbol: '△', angle: 120, orb: 7, nature: 'harmonious' },
+  { id: 'OPPOSITION', keySlug: 'opposition', labelKa: 'ოპოზიცია', symbol: '☍', angle: 180, orb: 8, nature: 'tense' }
 ];
 
 function fmtDegInSign(lonDeg) {
@@ -1136,6 +1136,62 @@ function natalDomTempId(list) {
   return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
 }
 
+function jdToLocalDateTime(jd, offsetHours) {
+  const zPlusF = jd + offsetHours / 24 + 0.5;
+  const z = Math.floor(zPlusF);
+  const f = zPlusF - z;
+  const a = z < 2299161 ? z : (() => {
+    const alpha = Math.floor((z - 1867216.25) / 36524.25);
+    return z + 1 + alpha - Math.floor(alpha / 4);
+  })();
+  const b = a + 1524;
+  const c = Math.floor((b - 122.1) / 365.25);
+  const d = Math.floor(365.25 * c);
+  const e = Math.floor((b - d) / 30.6001);
+  const day = b - d - Math.floor(30.6001 * e);
+  const month = e < 14 ? e - 1 : e - 13;
+  const year = month > 2 ? c - 4716 : c - 4715;
+  const totalMin = Math.max(0, Math.min(1439, Math.round(f * 1440)));
+  return { y: year, m: month, d: day, h: Math.floor(totalMin / 60), min: totalMin % 60 };
+}
+
+function meanLilithLon(jd) {
+  const t = (jd - 2451545.0) / 36525.0;
+  const perigee = norm360(83.3532465 + 4069.0137287 * t - 0.0103200 * t * t - (t ** 3) / 80053 + (t ** 4) / 18999000);
+  return norm360(perigee + 180);
+}
+
+function chironLon(jd) {
+  const [ex, ey] = helioXYZ('earth', jd);
+  const a = 13.68426761, e = 0.37976563, inc = 6.93057447 * DEG;
+  const om = 209.29612586 * DEG, w = 339.28783266 * DEG;
+  const nDegDay = 0.9856076686 / Math.pow(a, 1.5);
+  let m = norm360(216.71989660 + nDegDay * (jd - 2461200.5)) * DEG;
+  if (m > Math.PI) m -= 2 * Math.PI;
+  let E = m;
+  for (let i = 0; i < 10; i++) E -= (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
+  const xp = a * (Math.cos(E) - e), yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+  const cO = Math.cos(om), sO = Math.sin(om), cw = Math.cos(w), sw = Math.sin(w), cI = Math.cos(inc);
+  const px = (cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp;
+  const py = (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp;
+  return norm360(Math.atan2(py - ey, px - ex) * RAD);
+}
+
+function natalBodyLonAt(id, atJd) {
+  if (id === 'sun') return sunLongitude(atJd);
+  if (id === 'moon') return moonPosition(atJd).lonApp;
+  if (id === 'northNode') return trueNorthNodeLon(atJd);
+  if (id === 'southNode') return norm360(trueNorthNodeLon(atJd) + 180);
+  if (id === 'lilith') return meanLilithLon(atJd);
+  if (id === 'chiron') return chironLon(atJd);
+  return geoLon(id, atJd);
+}
+
+const natalAspectLookupKey = (p1, slug, p2) => {
+  const [a, b] = [p1, p2].sort();
+  return `${a}_${slug}_${b}`;
+};
+
 export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null) {
   const hh = Math.max(0, Math.min(23, Math.trunc(hour)));
   const mm = Math.max(0, Math.min(59, Math.trunc(minute)));
@@ -1167,24 +1223,24 @@ export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null) {
     house: idx + 1, roman: NATAL_ROMAN[idx], lonDeg: lon, signIndex: Math.floor(lon / 30) % 12, formattedDeg: fmtDegInSign(lon)
   }));
 
+  const sunLon = sunLongitude(jd);
+  const moonLon = moonPosition(jd).lonApp;
+  const isDayChart = norm360(sunLon - asc) >= 180;
+  const fortuneLon = isDayChart ? norm360(asc + moonLon - sunLon) : norm360(asc + sunLon - moonLon);
+
   const bodyDefs = [
     ['sun', '☉', 'მზე'], ['moon', '☽', 'მთვარე'], ['mercury', '☿', 'მერკური'], ['venus', '♀', 'ვენერა'],
     ['mars', '♂', 'მარსი'], ['jupiter', '♃', 'იუპიტერი'], ['saturn', '♄', 'სატურნი'], ['uranus', '♅', 'ურანი'],
-    ['neptune', '♆', 'ნეპტუნი'], ['pluto', '♇', 'პლუტონი'], ['northNode', '☊', 'ჩრდ. კვანძი'], ['southNode', '☋', 'სამხრ. კვანძი']
+    ['neptune', '♆', 'ნეპტუნი'], ['pluto', '♇', 'პლუტონი'], ['northNode', '☊', 'ჩრდ. კვანძი'], ['southNode', '☋', 'სამხრ. კვანძი'],
+    ['lilith', '⚸', 'ლილითი'], ['chiron', '⚷', 'ქირონი'], ['fortune', '⊗', 'ფორტუნა']
   ];
 
-  const lonAt = (id, atJd) => {
-    if (id === 'sun') return sunLongitude(atJd);
-    if (id === 'moon') return moonPosition(atJd).lonApp;
-    if (id === 'northNode') return trueNorthNodeLon(atJd);
-    if (id === 'southNode') return norm360(trueNorthNodeLon(atJd) + 180);
-    return geoLon(id, atJd);
-  };
-
   const planets = bodyDefs.map(([id, symbol, nameKa]) => {
-    const lonDeg = lonAt(id, jd);
+    const lonDeg = id === 'fortune' ? fortuneLon : natalBodyLonAt(id, jd);
     const retro = id === 'northNode' || id === 'southNode' ? true
-      : (id === 'sun' || id === 'moon' ? false : signedDiff(geoLon(id, jd + 0.5), geoLon(id, jd - 0.5)) < 0);
+      : id === 'sun' || id === 'moon' || id === 'lilith' || id === 'fortune' ? false
+      : id === 'chiron' ? signedDiff(chironLon(jd + 0.5), chironLon(jd - 0.5)) < 0
+      : signedDiff(geoLon(id, jd + 0.5), geoLon(id, jd - 0.5)) < 0;
     const signIndex = Math.floor(lonDeg / 30) % 12;
     const hInfo = natalHouseOfLon(lonDeg, cuspDegs);
     return {
@@ -1196,29 +1252,47 @@ export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null) {
 
   const aspects = [];
   const jdNext = jd + 0.05;
-  for (let i = 0; i < planets.length; i++) {
-    for (let j = i + 1; j < planets.length; j++) {
-      const p1 = planets[i], p2 = planets[j];
+  const aspectable = planets.filter((p) => p.id !== 'fortune');
+  for (let i = 0; i < aspectable.length; i++) {
+    for (let j = i + 1; j < aspectable.length; j++) {
+      const p1 = aspectable[i], p2 = aspectable[j];
       if ((p1.id === 'northNode' && p2.id === 'southNode') || (p1.id === 'southNode' && p2.id === 'northNode')) continue;
       const diff = Math.abs(signedDiff(p1.lonDeg, p2.lonDeg));
       for (const aDef of NATAL_ASPECT_DEFS) {
         const orb = Math.abs(diff - aDef.angle);
         if (orb <= aDef.orb) {
-          const orbNext = Math.abs(Math.abs(signedDiff(lonAt(p1.id, jdNext), lonAt(p2.id, jdNext))) - aDef.angle);
+          const orbNext = Math.abs(Math.abs(signedDiff(natalBodyLonAt(p1.id, jdNext), natalBodyLonAt(p2.id, jdNext))) - aDef.angle);
           const om = Math.floor(orb), oMin = Math.min(59, Math.round((orb - om) * 60));
           aspects.push({
             planet1Id: p1.id, planet1Symbol: p1.symbol, planet1NameKa: p1.nameKa,
             planet2Id: p2.id, planet2Symbol: p2.symbol, planet2NameKa: p2.nameKa,
-            type: aDef, orbDeg: orb, formattedOrb: `${om}°${String(oMin).padStart(2, '0')}′`, isApplying: orbNext < orb
+            type: aDef, orbDeg: orb, formattedOrb: `${om}°${String(oMin).padStart(2, '0')}′`, isApplying: orbNext < orb,
+            lookupKey: natalAspectLookupKey(p1.id, aDef.keySlug, p2.id)
           });
           break;
         }
       }
     }
   }
+  const main10 = planets.slice(0, 10);
+  for (const p of main10) {
+    const diff = Math.abs(signedDiff(asc, p.lonDeg));
+    for (const aDef of NATAL_ASPECT_DEFS) {
+      const orb = Math.abs(diff - aDef.angle);
+      if (orb <= Math.min(aDef.orb, 6.0)) {
+        const om = Math.floor(orb), oMin = Math.min(59, Math.round((orb - om) * 60));
+        aspects.push({
+          planet1Id: 'ascendant', planet1Symbol: 'ASC', planet1NameKa: 'ასცენდენტი',
+          planet2Id: p.id, planet2Symbol: p.symbol, planet2NameKa: p.nameKa,
+          type: aDef, orbDeg: orb, formattedOrb: `${om}°${String(oMin).padStart(2, '0')}′`, isApplying: false,
+          lookupKey: natalAspectLookupKey('ascendant', aDef.keySlug, p.id)
+        });
+        break;
+      }
+    }
+  }
   aspects.sort((a, b) => a.orbDeg - b.orbDeg);
 
-  const main10 = planets.slice(0, 10);
   const elementsList = ['fire', 'air', 'water', 'earth'];
   const crossesList = ['cardinal', 'fixed', 'mutable'];
   const grid = {};
@@ -1252,11 +1326,113 @@ export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null) {
   });
 
   return {
-    hour: hh, minute: mm, city, offsetHours, houseSystem,
+    birth: { y, m, d }, hour: hh, minute: mm, city, offsetHours, houseSystem,
+    ascLonDeg: asc, mcLonDeg: mc, sunLonDeg: sunLon,
     planets, houses, aspects,
     ascSignIndex: Math.floor(asc / 30) % 12, ascFormatted: fmtDegInSign(asc),
     mcSignIndex: Math.floor(mc / 30) % 12, mcFormatted: fmtDegInSign(mc),
     sunSignIndex: main10[0].signIndex, moonSignIndex: main10[1].signIndex,
     grid, elementTotals, crossTotals, synthesisSignIndex, ageTemperaments
+  };
+}
+
+export function calcTransits(natal, ty, tm, td, hour, minute, city) {
+  const hh = Math.max(0, Math.min(23, Math.trunc(hour)));
+  const mm = Math.max(0, Math.min(59, Math.trunc(minute)));
+  const off = getCityOffsetHoursAtDateTime(city, ty, tm, td, hh, mm);
+  const jd = julianDay(ty, tm, td, hh + mm / 60 - off);
+  const jdNext = jd + 0.05;
+  const cuspDegs = natal.houses.map((h) => h.lonDeg);
+  const bodyDefs = [
+    ['sun', '☉', 'მზე'], ['moon', '☽', 'მთვარე'], ['mercury', '☿', 'მერკური'],
+    ['venus', '♀', 'ვენერა'], ['mars', '♂', 'მარსი'], ['jupiter', '♃', 'იუპიტერი'],
+    ['saturn', '♄', 'სატურნი'], ['uranus', '♅', 'ურანი'], ['neptune', '♆', 'ნეპტუნი'],
+    ['pluto', '♇', 'პლუტონი']
+  ];
+  const transitingPlanets = bodyDefs.map(([id, symbol, nameKa]) => {
+    const lonDeg = natalBodyLonAt(id, jd);
+    const retro = id === 'sun' || id === 'moon' ? false : signedDiff(geoLon(id, jd + 0.5), geoLon(id, jd - 0.5)) < 0;
+    const signIndex = Math.floor(lonDeg / 30) % 12;
+    const hInfo = natalHouseOfLon(lonDeg, cuspDegs);
+    return { id, symbol, nameKa, lonDeg, signIndex, formattedDeg: fmtDegInSign(lonDeg), natalHouse: hInfo.house, isRetrograde: retro };
+  });
+
+  const natalTargets = natal.planets.slice(0, 10);
+  const aspects = [];
+  for (const tp of transitingPlanets) {
+    const maxOrb = ['sun', 'moon', 'mercury', 'venus', 'mars'].includes(tp.id) ? 3.0 : 2.5;
+    for (const np of natalTargets) {
+      const diff = Math.abs(signedDiff(tp.lonDeg, np.lonDeg));
+      for (const aDef of NATAL_ASPECT_DEFS) {
+        const orb = Math.abs(diff - aDef.angle);
+        if (orb <= maxOrb) {
+          const orbNext = Math.abs(Math.abs(signedDiff(natalBodyLonAt(tp.id, jdNext), np.lonDeg)) - aDef.angle);
+          const om = Math.floor(orb), oMin = Math.min(59, Math.round((orb - om) * 60));
+          aspects.push({
+            planet1Id: tp.id, planet1Symbol: tp.symbol, planet1NameKa: `ტრ. ${tp.nameKa}`,
+            planet2Id: np.id, planet2Symbol: np.symbol, planet2NameKa: np.nameKa,
+            type: aDef, orbDeg: orb, formattedOrb: `${om}°${String(oMin).padStart(2, '0')}′`, isApplying: orbNext < orb,
+            lookupKey: natalAspectLookupKey(tp.id, aDef.keySlug, np.id)
+          });
+          break;
+        }
+      }
+    }
+  }
+  aspects.sort((a, b) => a.orbDeg - b.orbDeg);
+  return { targetDate: { y: ty, m: tm, d: td }, hour: hh, minute: mm, city, transitingPlanets, aspects };
+}
+
+export function calcSolarReturn(natal, targetYear, city) {
+  const { m, d } = natal.birth;
+  const maxD = daysInMonth(targetYear, m);
+  const approxD = Math.min(d, maxD);
+  const baseOff = getCityOffsetHoursAtDateTime(city, targetYear, m, approxD, 12, 0);
+  const jdCenter = julianDay(targetYear, m, approxD, 12 - baseOff);
+  let lo = jdCenter - 2.5, hi = jdCenter + 2.5;
+  for (let i = 0; i < 28; i++) {
+    const mid = 0.5 * (lo + hi);
+    if (signedDiff(sunLongitude(mid), natal.sunLonDeg) < 0) lo = mid; else hi = mid;
+  }
+  const exactJd = 0.5 * (lo + hi);
+  let dt = jdToLocalDateTime(exactJd, baseOff);
+  const srOff = getCityOffsetHoursAtDateTime(city, dt.y, dt.m, dt.d, dt.h, dt.min);
+  if (srOff !== baseOff) dt = jdToLocalDateTime(exactJd, srOff);
+  const chart = calcNatalChart(dt.y, dt.m, dt.d, dt.h, dt.min, city, srOff);
+  return { targetYear, exactDate: { y: dt.y, m: dt.m, d: dt.d }, exactHour: dt.h, exactMinute: dt.min, city, chart };
+}
+
+export function calcSynastry(p1, p2) {
+  const s1 = p1.planets.slice(0, 7), s2 = p2.planets.slice(0, 7);
+  const aspects = [];
+  for (const a of s1) {
+    for (const b of s2) {
+      const diff = Math.abs(signedDiff(a.lonDeg, b.lonDeg));
+      for (const aDef of NATAL_ASPECT_DEFS) {
+        const orb = Math.abs(diff - aDef.angle);
+        if (orb <= Math.min(aDef.orb, 5.5)) {
+          const om = Math.floor(orb), oMin = Math.min(59, Math.round((orb - om) * 60));
+          aspects.push({
+            planet1Id: a.id, planet1Symbol: a.symbol, planet1NameKa: a.nameKa,
+            planet2Id: b.id, planet2Symbol: b.symbol, planet2NameKa: b.nameKa,
+            type: aDef, orbDeg: orb, formattedOrb: `${om}°${String(oMin).padStart(2, '0')}′`, isApplying: false,
+            lookupKey: `${a.id}_${aDef.keySlug}_${b.id}`
+          });
+          break;
+        }
+      }
+    }
+  }
+  aspects.sort((a, b) => a.orbDeg - b.orbDeg);
+  const cusp1 = p1.houses.map((h) => h.lonDeg);
+  const overlays = p2.planets.slice(0, 5).map((bp) => ({
+    partner2PlanetId: bp.id, partner2Symbol: bp.symbol, partner2NameKa: bp.nameKa,
+    signIndex: bp.signIndex, formattedDeg: bp.formattedDeg, inPartner1House: natalHouseOfLon(bp.lonDeg, cusp1).house
+  }));
+  return {
+    person1: p1, person2: p2, aspects, overlays,
+    harmoniousCount: aspects.filter((x) => x.type.nature === 'harmonious').length,
+    tenseCount: aspects.filter((x) => x.type.nature === 'tense').length,
+    conjunctionCount: aspects.filter((x) => x.type.nature === 'conjunction').length
   };
 }
