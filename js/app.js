@@ -37,6 +37,15 @@ const state = {
   // Calendar sub-navigation
   calView: 'years', // years | myday | finder | eclipses | months | days | detail
   showAllYears: false,
+  myDayDate: null,
+  myDaySelSlot: null,
+  myDayLunarOpen: false,
+  myDayVocOpen: false,
+  myDayRetroId: null,
+  myDayHourDescOpen: false,
+  myDayTrPlanet: 'sun',
+  myDayPeriodOpen: false,
+  myDayArcOpen: false,
   finderGoal: 'haircut',
   finderDays: 30,
   finderAvoidVoc: true,
@@ -270,96 +279,406 @@ async function renderCalendar() {
     const profiles = Storage.getProfiles();
     const b = state.birth1;
     const birthCity = CITIES.find((c) => c.id === state.natalCityId) || CITIES[0];
-    const todayInfo = computeLunarDay(now.year, now.month, now.day, state.city);
-    const { slot } = getCurrentPlanetarySlot(now, state.city);
-    const astro = computeAstroEvents(now.year, now.month, now.day, state.city);
-    const hc = haircutRating(todayInfo), gd = gardenRating(todayInfo);
-    const ld = todayInfo.transitions.length ? todayInfo.transitions[todayInfo.transitions.length - 1].lunarDay : todayInfo.startLunarDay;
-    const cycles = calcPersonalCycles(b, now);
-    const bio = calcBiorhythms(b, now);
-    const cards = await loadJson('lovecards_ka.json');
+    const selDate = state.myDayDate || { y: now.year, m: now.month, d: now.day };
+    const { y, m, d } = selDate;
+    const isToday = y === now.year && m === now.month && d === now.day;
+    const targetObj = { year: y, month: m, day: d };
+
+    const [lunarDaysArr, phArr, aeData, cards, fcData, dmData, lunarDreams] = await Promise.all([
+      loadJson('lunar_days_ka.json'),
+      loadJson('planetary_hours_ka.json'),
+      loadJson('astro_events_ka.json'),
+      loadJson('lovecards_ka.json'),
+      loadJson('astro_seek_forecasts_ka.json'),
+      loadJson('destiny_matrix_ka.json'),
+      loadJson('dreams_lunar_ka.json')
+    ]);
+
+    const dayInfo = computeLunarDay(y, m, d, state.city);
+    const sched = computePlanetarySchedule(y, m, d, state.city);
+    const curSlotObj = isToday ? getCurrentPlanetarySlot(now, state.city) : { slot: sched.slots[0], remainingMin: 0 };
+    const activeSlot = curSlotObj.slot;
+    const stripSlots = isToday
+      ? (() => {
+          const idx = Math.max(0, sched.slots.findIndex((s) => s.index === activeSlot.index));
+          return sched.slots.slice(idx, idx + 8);
+        })()
+      : sched.slots.slice(0, 12);
+    const selSlot = sched.slots.find((s) => s.index === state.myDaySelSlot) || activeSlot;
+    const phByPlanet = Object.fromEntries(phArr.map((x) => [x.planet, x]));
+    const selHourInfo = phByPlanet[selSlot.planet.id];
+
+    const astro = computeAstroEvents(y, m, d, state.city);
+    const nowMin = now.hour * 60 + now.minute;
+    const isVocActiveNow = isToday && astro.voidOfCourseIntervals.some((v) => nowMin >= v.startMin && nowMin < v.endMin);
+
+    const hc = haircutRating(dayInfo), gd = gardenRating(dayInfo);
+    const ld = dayInfo.transitions.length ? dayInfo.transitions[dayInfo.transitions.length - 1].lunarDay : dayInfo.startLunarDay;
+    const lunarDesc = lunarDaysArr.find((x) => x.day === ld);
+
+    const cycles = calcPersonalCycles(b, targetObj);
+    const bio = calcBiorhythms(b, targetObj);
+    const dw = calcDestinyWillGraph(b.y, b.m, b.d, targetObj);
+    const dm = calcDestinyMatrix(b.y, b.m, b.d, targetObj);
+    const agePt = dm.currentAgePoint;
+    const ageArc = agePt ? dmData.arcana?.[String(agePt.arcana)] : null;
+
     const bySv = Object.fromEntries(cards.map((c) => [c.sv, c]));
-    const sp = calcLoveYearly(b, now);
+    const sp = calcLoveYearly(b, targetObj);
+    const bc = bySv[sp.birthSv];
     const dc = bySv[sp.dailySv];
+    const curPeriod = sp.periods.find((pr) => pr.isCurrent);
+    const pCard = curPeriod ? bySv[curPeriod.cardSv] : null;
+
     const ch = calcNatalChart(b.y, b.m, b.d, state.natalTime.h, state.natalTime.min, birthCity, null, state.natalHouseSys, state.natalUnknownTime);
-    const tr = calcTransits(ch, now.year, now.month, now.day, 12, 0, state.city);
-    const fcData = await loadJson('astro_seek_forecasts_ka.json');
-    const noteDateStr = `${now.year}-${pad2(now.month)}-${pad2(now.day)}`;
+    const tr = calcTransits(ch, y, m, d, 12, 0, state.city);
+    const eclCandidates = [...calcEclipses(y, state.city, ch), ...(m >= 11 ? calcEclipses(y + 1, state.city, ch) : [])];
+    const selUtc = Date.UTC(y, m - 1, d);
+    const upcomingEcl = eclCandidates.find((e) => {
+      const diffD = Math.round((Date.UTC(e.y, e.m - 1, e.d) - selUtc) / 86400000);
+      return diffD >= 0 && diffD <= 45;
+    }) || null;
+    const eclDaysLeft = upcomingEcl ? Math.round((Date.UTC(upcomingEcl.y, upcomingEcl.m - 1, upcomingEcl.d) - selUtc) / 86400000) : 0;
+
+    const ldDream = lunarDreams.lunarDays.find((x) => x.day === ld);
+    const wkDream = lunarDreams.weekdays[String(dayInfo.isoDow)];
+
+    const noteDateStr = `${y}-${pad2(m)}-${pad2(d)}`;
     const curNote = Storage.getDayNote(noteDateStr);
+    const keyTrPlanets = ['sun', 'moon', 'mercury', 'venus', 'mars', 'jupiter', 'saturn']
+      .map((id) => tr.transitingPlanets.find((x) => x.id === id))
+      .filter(Boolean);
+    const retroAdv = state.myDayRetroId ? aeData.retrograde?.[state.myDayRetroId] : null;
 
     contentEl.innerHTML = `
       <div class="page-header">
         <div class="row">
           <button class="icon-btn" id="btn-back">←</button>
-          <div><div class="bold" style="font-size:19px">✨ ჩემი დღე</div><div class="gold" style="font-size:12px">${now.day} ${MONTHS_KA[now.month - 1]} • ${pad2(b.d)}.${pad2(b.m)}.${b.y}</div></div>
+          <div>
+            <div class="bold" style="font-size:18px">✨ ჩემი დღე — გზამკვლევი</div>
+            <div class="gold" style="font-size:11.5px">${esc(state.city.nameKa)} • დაბადება: ${pad2(b.d)}.${pad2(b.m)}.${b.y}</div>
+          </div>
         </div>
         <button class="icon-btn" id="btn-myday-pdf" title="დღის სრული PDF">📄</button>
       </div>
-      ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-mdpick="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
-      <div class="card card-elev clickable" id="btn-md-open-day">
-        <div class="row">
-          ${moonPhaseSvg(todayInfo.phaseAngleDeg, 46)}
-          <div class="col flex1">
-            <div class="gold bold" style="font-size:15.5px">მთვარის ${formatLunarDayOrdinal(ld)}</div>
-            <div style="font-size:12.5px">${todayInfo.phaseNameKa} (${todayInfo.illuminationPercent}%) • ${ZODIAC_SYMBOLS[todayInfo.zodiacSignIndexAtNoon]} ${ZODIAC_KA[todayInfo.zodiacSignIndexAtNoon]}</div>
+
+      <div class="card" style="padding:8px 10px;margin-bottom:10px">
+        <div class="row-between">
+          <button class="chip" id="md-prev" style="padding:4px 10px">‹ წინა</button>
+          <div style="text-align:center">
+            <div class="bold" style="font-size:13.5px">${d} ${MONTHS_KA[m - 1]}, ${dayInfo.weekdayKa}</div>
+            ${isToday ? '<div class="green bold" style="font-size:10.5px">დღეს</div>' : '<button class="ext-link" id="md-today" style="background:none;border:none;font-size:10.5px;cursor:pointer;padding:0">↺ დღეს დაბრუნება</button>'}
           </div>
-          <span class="gold" style="font-size:12px">დეტალ. ›</span>
+          <button class="chip" id="md-next" style="padding:4px 10px">მომდევნო ›</button>
         </div>
-        <div class="divider"></div>
-        <div style="font-size:12.5px">⏱ ${slot.planet.symbol} ${slot.planet.hourTitleKa} (${fmtTime(slot.startMin)}–${fmtTime(slot.endMin)})</div>
-        <div class="muted" style="font-size:12px;margin-top:3px">✂ ${FAV_LABEL[hc]} • 🌱 ${FAV_LABEL[gd]}</div>
-        ${astro.voidOfCourseIntervals.length ? `<div class="coral bold" style="font-size:12px;margin-top:4px">⚠ კურსის გარეშე: ${astro.voidOfCourseIntervals.map((v) => `${fmtTime(v.startMin)}–${fmtTime(v.endMin)}`).join(', ')}</div>` : ''}
       </div>
+
+      ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-mdpick="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+
+      <div class="card card-elev" style="border-color:rgba(242,206,130,0.45)">
+        <div class="row clickable" id="btn-md-open-day">
+          ${moonPhaseSvg(dayInfo.phaseAngleDeg, 48)}
+          <div class="col flex1">
+            <div class="gold bold" style="font-size:16px">მთვარის ${formatLunarDayOrdinal(ld)}</div>
+            <div style="font-size:12.5px">${dayInfo.phaseNameKa} (${dayInfo.illuminationPercent}%) • ${ZODIAC_SYMBOLS[dayInfo.zodiacSignIndexAtNoon]} ${ZODIAC_KA[dayInfo.zodiacSignIndexAtNoon]}</div>
+          </div>
+          <span class="gold" style="font-size:11.5px">სრულად ›</span>
+        </div>
+        <div style="background:rgba(9,14,28,0.45);border-radius:10px;padding:7px 10px;margin-top:8px;font-size:12px">
+          <div>• 00:00-დან — მთვარის ${formatLunarDayOrdinal(dayInfo.startLunarDay)}</div>
+          ${dayInfo.transitions.map((t) => `<div class="gold bold">• ${fmtTime(t.minutes)}-დან — მთვარის ${formatLunarDayOrdinal(t.lunarDay)}${t.isNewMoon ? ' (ახალი მთვარე)' : ''}</div>`).join('')}
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-top:6px">☀ ამოსვლა ${fmtTime(sched.sunrise)} • ჩასვლა ${fmtTime(sched.sunset)} • მმართველი: ${sched.dayRuler.symbol} ${sched.dayRuler.nameKa}</div>
+        <div class="grid-2" style="gap:8px;margin-top:8px">
+          <div style="background:rgba(255,255,255,0.05);border-radius:9px;padding:6px 8px;text-align:center;font-size:11.5px;color:${FAV_COLOR[hc]}"><b>✂ თმა: ${FAV_LABEL[hc]}</b></div>
+          <div style="background:rgba(255,255,255,0.05);border-radius:9px;padding:6px 8px;text-align:center;font-size:11.5px;color:${FAV_COLOR[gd]}"><b>🌱 ბაღი: ${FAV_LABEL[gd]}</b></div>
+        </div>
+        ${lunarDesc ? `
+          ${(lunarDesc.symbols || lunarDesc.stones) ? `<div class="divider"></div>
+            ${lunarDesc.symbols ? `<div style="font-size:12px">სიმბოლოები: ${esc(lunarDesc.symbols)}</div>` : ''}
+            ${lunarDesc.stones ? `<div class="muted" style="font-size:12px;margin-top:2px">ქვები: ${esc(lunarDesc.stones)}</div>` : ''}` : ''}
+          ${lunarDesc.sections?.length ? `<div class="divider"></div>
+            <div class="row-between clickable" id="md-lunar-toggle">
+              <span class="gold bold" style="font-size:12.5px">მთვარის დღის სრული რჩევა და თავისებურებები</span>
+              <span class="gold">${state.myDayLunarOpen ? '▴' : '▾'}</span>
+            </div>
+            ${state.myDayLunarOpen ? `<div style="margin-top:8px">${lunarDesc.sections.map((sec) => `
+              <div style="background:var(--surface);border-radius:10px;padding:9px;margin-bottom:6px">
+                <div class="gold bold" style="font-size:12.5px;margin-bottom:3px">${esc(sec.title)}</div>
+                <div class="prose" style="font-size:12px">${esc(sec.text)}</div>
+              </div>`).join('')}</div>` : ''}` : ''}
+        ` : ''}
+        ${astro.voidOfCourseIntervals.length ? `
+          <div class="clickable" id="md-voc-toggle" style="background:rgba(230,131,131,0.14);border-radius:10px;padding:8px 10px;margin-top:8px">
+            <div class="row-between">
+              <span class="coral bold" style="font-size:12px">⚠ კურსის გარეშე: ${astro.voidOfCourseIntervals.map((v) => `${fmtTime(v.startMin)}–${fmtTime(v.endMin)}`).join(', ')}</span>
+              <span class="coral bold" style="font-size:11px">${isVocActiveNow ? '⚡ ახლა' : (state.myDayVocOpen ? '▴' : '▾')}</span>
+            </div>
+            ${state.myDayVocOpen ? `
+              <div style="font-size:11.5px;margin-top:6px">${esc(aeData.voidOfCourse.description)}</div>
+              ${aeData.voidOfCourse.notRecommended.map((it) => `<div class="coral" style="font-size:11.5px">⛔ ${esc(it)}</div>`).join('')}
+            ` : ''}
+          </div>` : ''}
+        ${astro.retrogradePlanets.length ? `
+          <div class="chips" style="margin-top:8px;margin-bottom:0">
+            ${astro.retrogradePlanets.map((r) => `<button class="chip ${state.myDayRetroId === r.planet.id ? 'active' : ''}" data-mdretro="${r.planet.id}" style="font-size:11px;padding:4px 8px">℞ ${r.planet.symbol} ${r.planet.nameKa}</button>`).join('')}
+          </div>
+          ${retroAdv ? `
+            <div style="background:var(--surface);border-radius:10px;padding:9px;margin-top:6px;font-size:12px">
+              <div class="blue bold" style="font-size:12.5px">${esc(retroAdv.title)}</div>
+              <div style="margin:3px 0 5px">${esc(retroAdv.description)}</div>
+              ${retroAdv.recommended?.length ? `<div class="green bold" style="font-size:11.5px">✅ რეკომენდებულია:</div>${retroAdv.recommended.map((x) => `<div style="font-size:11.5px">• ${esc(x)}</div>`).join('')}` : ''}
+              ${retroAdv.notRecommended?.length ? `<div class="coral bold" style="font-size:11.5px;margin-top:4px">⛔ მოერიდეთ:</div>${retroAdv.notRecommended.map((x) => `<div style="font-size:11.5px">• ${esc(x)}</div>`).join('')}` : ''}
+            </div>` : ''}
+        ` : ''}
+        <div class="gold-dim" style="font-size:10.5px;margin-top:8px">წყარო: tragos.ru/lunar-calendar • NOAA / Jean Meeus • JPL J2000</div>
+      </div>
+
       <div class="card">
-        <div class="gold bold" style="font-size:15px;margin-bottom:8px">პირადი ციკლები და ბიორიტმები</div>
+        <div class="gold bold" style="font-size:15px;margin-bottom:8px">⏱ საათობრივი გზამკვლევი (პლანეტარული საათები)</div>
+        <div class="chips" style="margin-bottom:8px">
+          ${stripSlots.map((sl) => {
+            const isNow = isToday && sl.index === activeSlot.index;
+            const isSel = sl.index === selSlot.index;
+            return `<button class="chip ${isSel ? 'active' : ''}" data-mdslot="${sl.index}" style="text-align:center;padding:6px 9px">
+              <div><b>${sl.planet.symbol} ${sl.planet.nameKa}</b></div>
+              <div style="font-size:10px;opacity:0.85">${fmtTime(sl.startMin)}–${fmtTime(sl.endMin)}${isNow ? ` • ${curSlotObj.remainingMin} წთ` : ''}</div>
+            </button>`;
+          }).join('')}
+        </div>
+        ${selHourInfo ? `
+          <div class="bold" style="font-size:13.5px">${selSlot.planet.symbol} ${esc(selHourInfo.nameKa)} (${fmtTime(selSlot.startMin)}–${fmtTime(selSlot.endMin)})</div>
+          <div style="font-size:12.5px;margin:4px 0 6px">${esc(selHourInfo.summary)}</div>
+          ${selHourInfo.recommended?.length ? `<div class="green bold" style="font-size:12px">✅ რეკომენდებულია:</div>${selHourInfo.recommended.map((x) => `<div style="font-size:12px">• ${esc(x)}</div>`).join('')}` : ''}
+          ${selHourInfo.notRecommended?.length ? `<div class="coral bold" style="font-size:12px;margin-top:5px">⛔ არ არის რეკომენდებული:</div>${selHourInfo.notRecommended.map((x) => `<div style="font-size:12px">• ${esc(x)}</div>`).join('')}` : ''}
+          ${selHourInfo.description ? `<div class="clickable gold" id="md-hour-desc" style="font-size:12px;margin-top:6px">${state.myDayHourDescOpen ? '▴ სრული განმარტების დამალვა' : '▾ სრული განმარტება'}</div>
+            ${state.myDayHourDescOpen ? `<div class="muted prose" style="font-size:12px;margin-top:4px">${esc(selHourInfo.description)}</div>` : ''}` : ''}
+        ` : ''}
+        <div class="gold-dim" style="font-size:10.5px;margin-top:8px">წყარო: tragos.ru (პლანეტარული საათები) • ქალდეური თანმიმდევრობა</div>
+      </div>
+
+      <div class="card">
+        <div class="gold bold" style="font-size:15px;margin-bottom:8px">🪐 პირადი ასტრო-ტრანზიტები და დაბნელება</div>
+        ${upcomingEcl ? `
+          <div style="background:rgba(242,206,130,0.14);border-radius:10px;padding:9px 10px;margin-bottom:8px;font-size:12px">
+            <div class="row-between">
+              <span class="gold bold">${upcomingEcl.isSolar ? '☀ მზის დაბნელება' : '🌑 მთვარის დაბნელება'} (${esc(upcomingEcl.subtypeKa)})</span>
+              <span class="coral bold">${eclDaysLeft === 0 ? 'დღეს!' : `${eclDaysLeft} დღეში`}</span>
+            </div>
+            <div style="margin-top:2px">${upcomingEcl.d} ${MONTHS_KA[upcomingEcl.m - 1]} • ${pad2(upcomingEcl.hour)}:${pad2(upcomingEcl.minute)} • ${ZODIAC_SYMBOLS[upcomingEcl.signIndex]} ${ZODIAC_KA[upcomingEcl.signIndex]} ${upcomingEcl.formattedDeg}</div>
+            ${upcomingEcl.natalHouse ? `<div class="green bold" style="margin-top:2px">თქვენი ნატალური ${upcomingEcl.natalHouse}-ე სახლი</div>` : ''}
+            ${upcomingEcl.natalContactsKa?.length ? `<div style="margin-top:2px">კონტაქტები: ${esc(upcomingEcl.natalContactsKa.join(', '))}</div>` : ''}
+          </div>` : ''}
+        ${!ch.unknownTime ? keyTrPlanets.map((tp) => {
+          const exp = state.myDayTrPlanet === tp.id;
+          const meaning = fcData.transitHouses?.[tp.id]?.[String(tp.natalHouse)];
+          return `<div class="clickable" data-mdtr="${tp.id}" style="background:${exp ? 'rgba(9,14,28,0.65)' : 'var(--surface-elev)'};border-radius:10px;padding:8px 10px;margin-bottom:5px">
+            <div class="row-between" style="font-size:12.5px">
+              <span class="bold">${tp.symbol} ${tp.nameKa}${tp.isRetrograde ? ' (R)' : ''} • ${ZODIAC_SYMBOLS[tp.signIndex]} ${ZODIAC_KA[tp.signIndex]} ${tp.formattedDeg}</span>
+              <span class="gold bold" style="font-size:11.5px">${tp.natalHouse}-ე სახლი${meaning ? (exp ? ' ▴' : ' ▾') : ''}</span>
+            </div>
+            ${exp && meaning ? `<div class="prose" style="font-size:12px;margin-top:5px">${esc(meaning)}</div>` : ''}
+          </div>`;
+        }).join('') : '<div class="muted" style="font-size:12px;margin-bottom:6px">დაბადების დრო უცნობია — ტრანზიტული სახლები დაფარულია.</div>'}
+        ${tr.aspects.length ? `
+          <div class="divider"></div>
+          <div class="bold" style="font-size:13px;margin-bottom:5px">აქტიური ტრანზიტული ასპექტები</div>
+          ${tr.aspects.slice(0, 8).map((a) => {
+            const col = a.type.nature === 'harmonious' ? 'var(--green)' : a.type.nature === 'tense' ? 'var(--coral)' : 'var(--gold)';
+            return `<div class="row-between" style="background:var(--surface-elev);border-radius:8px;padding:6px 9px;margin-bottom:4px;font-size:12px">
+              <span>${a.planet1Symbol} ${a.planet1NameKa} ${a.type.symbol} ${a.planet2Symbol} ${a.planet2NameKa}</span>
+              <span class="bold" style="color:${col};font-size:11.5px">${a.type.labelKa} ${a.formattedOrb}${a.isApplying ? ' ↗' : ''}</span>
+            </div>`;
+          }).join('')}` : ''}
+        <div class="gold-dim" style="font-size:10.5px;margin-top:6px">წყარო: astro-seek.com • JPL J2000</div>
+      </div>
+
+      ${(dc || curPeriod) ? `
+        <div class="card">
+          <div class="gold bold" style="font-size:15px;margin-bottom:6px">🃏 დღის ბარათი და 52-დღიანი პერიოდი</div>
+          ${bc ? `<div class="muted" style="font-size:12px;margin-bottom:6px">დაბადების ბარათი: <b>${esc(bc.code)} — ${esc(bc.title)}</b></div>` : ''}
+          ${curPeriod ? `
+            <div class="clickable" id="md-period-toggle" style="background:var(--surface-elev);border-radius:10px;padding:9px 10px;margin-bottom:8px">
+              <div class="row-between" style="font-size:12.5px">
+                <span class="gold bold">${curPeriod.symbol} ${esc(curPeriod.nameKa)} პერიოდი</span>
+                <span class="muted" style="font-size:11.5px">${curPeriod.startStr}–${curPeriod.endStr}</span>
+              </div>
+              <div style="font-size:12px;margin-top:2px">${esc(curPeriod.themeKa)}</div>
+              ${pCard ? `<div class="green bold" style="font-size:12px;margin-top:3px">ბარათი: ${esc(pCard.code)} — ${esc(pCard.title)} ${state.myDayPeriodOpen ? '▴' : '▾'}</div>
+                ${state.myDayPeriodOpen ? `<div class="prose" style="font-size:12px;margin-top:5px">${esc(pCard.text)}</div>` : ''}` : ''}
+            </div>` : ''}
+          ${dc ? `<div class="gold bold" style="font-size:14.5px;margin-bottom:4px">დღის ბარათი: ${esc(dc.code)} — ${esc(dc.title)}</div><div class="prose" style="font-size:12.8px">${esc(dc.text)}</div>` : ''}
+          <div class="gold-dim" style="font-size:10.5px;margin-top:8px">წყარო: tragos.ru/lovecards • Robert Camp</div>
+        </div>` : ''}
+
+      <div class="card">
+        <div class="gold bold" style="font-size:15px;margin-bottom:8px">🔢 პირადი ციკლები, ბიორიტმები და ასაკის არკანი</div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;margin-bottom:8px">
           <div class="card" style="margin:0;padding:8px"><div class="muted" style="font-size:10.5px">წელი</div><div class="gold bold" style="font-size:18px">${cycles.personalYear}</div></div>
           <div class="card" style="margin:0;padding:8px"><div class="muted" style="font-size:10.5px">თვე</div><div class="gold bold" style="font-size:18px">${cycles.personalMonth}</div></div>
           <div class="card" style="margin:0;padding:8px"><div class="muted" style="font-size:10.5px">დღე</div><div class="gold bold" style="font-size:18px">${cycles.personalDay}</div></div>
         </div>
-        <div style="font-size:12.5px;margin-bottom:8px">${esc(cycles.dayThemeKa)}</div>
+        <div style="font-size:12.5px"><b>წლის თემა:</b> ${esc(cycles.yearThemeKa)}</div>
+        <div style="font-size:12.5px;margin-top:2px"><b>დღის თემა:</b> ${esc(cycles.dayThemeKa)}</div>
+        <div class="divider"></div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center">
           <div class="card" style="margin:0;padding:8px"><div class="muted" style="font-size:10.5px">ფიზიკური</div><div class="green bold" style="font-size:16px">${bio.today.physical}%</div></div>
           <div class="card" style="margin:0;padding:8px"><div class="muted" style="font-size:10.5px">ემოციური</div><div class="coral bold" style="font-size:16px">${bio.today.emotional}%</div></div>
           <div class="card" style="margin:0;padding:8px"><div class="muted" style="font-size:10.5px">გონებრივი</div><div class="blue bold" style="font-size:16px">${bio.today.intellectual}%</div></div>
         </div>
-        <div class="muted" style="font-size:12px;margin-top:6px">${esc(bio.summaryKa)}</div>
+        ${renderBiorhythmSvg(bio)}
+        <div class="muted" style="font-size:12px;margin-top:5px">${esc(bio.summaryKa)}</div>
+        <div class="divider"></div>
+        <div class="gold bold" style="font-size:12.5px">ბედისწერა და ნება:</div>
+        <div style="font-size:12px;margin:2px 0 8px">${esc(dw.currentSummaryKa)}</div>
+        ${(agePt && ageArc) ? `
+          <div class="clickable" id="md-arc-toggle" style="background:var(--surface-elev);border-radius:10px;padding:9px 10px">
+            <div class="row-between">
+              <span class="gold bold" style="font-size:12.5px">ასაკის ენერგია (${esc(agePt.ageLabel)}): №${ageArc.number || agePt.arcana} — ${esc(ageArc.title)}</span>
+              <span class="gold">${state.myDayArcOpen ? '▴' : '▾'}</span>
+            </div>
+            ${ageArc.keywords ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(ageArc.keywords)}</div>` : ''}
+            ${state.myDayArcOpen ? `
+              ${ageArc.plus ? `<div class="green bold" style="font-size:11.5px;margin-top:6px">➕ პლუსში:</div><div style="font-size:12px">${esc(ageArc.plus)}</div>` : ''}
+              ${ageArc.minus ? `<div class="coral bold" style="font-size:11.5px;margin-top:6px">➖ მინუსში:</div><div style="font-size:12px">${esc(ageArc.minus)}</div>` : ''}
+              ${ageArc.advice ? `<div class="gold bold" style="font-size:11.5px;margin-top:6px">💡 რჩევა:</div><div style="font-size:12px">${esc(ageArc.advice)}</div>` : ''}
+            ` : ''}
+          </div>` : ''}
+        <div class="gold-dim" style="font-size:10.5px;margin-top:8px">წყარო: numero69.ru (ნ. სიდოროვა) • beloesolnce.ru • matritsa-sudby.ru • gadalkindom.ru</div>
       </div>
-      ${dc ? `<div class="card"><div class="gold bold" style="font-size:15px;margin-bottom:4px">დღის ბედის ბარათი: ${esc(dc.code)} — ${esc(dc.title)}</div><div class="prose" style="font-size:13px">${esc(dc.text)}</div></div>` : ''}
+
+      ${(ldDream || wkDream) ? `
+        <div class="card">
+          <div class="gold bold" style="font-size:15px;margin-bottom:6px">🌙 ამ ღამის სიზმრების გზამკვლევი</div>
+          ${ldDream ? `<div class="blue bold" style="font-size:13px">მთვარის ${formatLunarDayOrdinal(ld)} — ${esc(ldDream.verdict)}</div><div class="prose" style="font-size:12.5px;margin-top:3px">${esc(ldDream.text)}</div>` : ''}
+          ${wkDream ? `<div class="divider"></div><div class="bold" style="font-size:12.5px">✦ ${esc(wkDream.nameKa)} (${esc(wkDream.planetKa)})</div><div class="muted" style="font-size:12px;margin-top:2px">${esc(wkDream.text)}</div>` : ''}
+          <div class="gold-dim" style="font-size:10.5px;margin-top:8px">წყარო: კლასიკური სიზმრების ოფლაინ-კრებული</div>
+        </div>` : ''}
+
       <div class="card">
-        <div class="gold bold" style="font-size:15px;margin-bottom:6px">პირადი ტრანზიტები (astro-seek.com)</div>
-        ${!ch.unknownTime ? (() => {
-          const st = tr.transitingPlanets.find((x) => x.id === 'sun');
-          return st ? `<div class="bold" style="font-size:13px">• ტრ. მზე ${st.natalHouse}-ე სახლში</div><div class="muted" style="font-size:12px;margin-bottom:6px">${esc(fcData.transitHouses?.sun?.[String(st.natalHouse)] || '')}</div>` : '';
-        })() : ''}
-        ${tr.aspects.slice(0, 6).map((a) => `<div style="font-size:12.5px;padding:2px 0">• ${a.planet1Symbol} ${a.planet1NameKa} ${a.type.symbol} ${a.planet2Symbol} ${a.planet2NameKa} (${a.type.labelKa} ${a.formattedOrb})</div>`).join('') || '<div class="muted" style="font-size:12.5px">მკაცრ ორბისში ტრანზიტი არ არის.</div>'}
-      </div>
-      <div class="card">
-        <div class="gold bold" style="font-size:14.5px;margin-bottom:6px">📝 დღის პირადი შენიშვნა</div>
-        <textarea class="field" id="md-note" rows="3" style="width:100%;margin-bottom:8px" placeholder="ჩაწერე მოვლენები ან დაკვირვება...">${esc(curNote)}</textarea>
+        <div class="gold bold" style="font-size:14.5px;margin-bottom:6px">📝 დღის პირადი დღიური (შენიშვნა)</div>
+        <textarea class="field" id="md-note" rows="3" style="width:100%;margin-bottom:8px" placeholder="ჩაწერე მოვლენები, განწყობა ან დაკვირვება...">${esc(curNote)}</textarea>
         <div class="row-between"><span id="md-note-st" class="green" style="font-size:12px"></span><button class="btn-primary" id="md-note-save" style="width:auto;padding:7px 14px">შენახვა</button></div>
       </div>
     `;
+
+    const shiftMd = (delta) => {
+      const dt = new Date(Date.UTC(y, m - 1, d + delta));
+      const ny = dt.getUTCFullYear();
+      if (ny < 1801 || ny > 2046) return;
+      state.myDayDate = { y: ny, m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
+      state.myDaySelSlot = null;
+      state.myDayHourDescOpen = false;
+      render();
+    };
     document.getElementById('btn-back').onclick = () => { state.calView = 'years'; render(); };
-    document.getElementById('btn-md-open-day').onclick = () => { state.selYear = now.year; state.selMonth = now.month; state.selDay = now.day; state.detailTab = 'desc'; state.calView = 'detail'; render(); };
+    document.getElementById('md-prev').onclick = () => shiftMd(-1);
+    document.getElementById('md-next').onclick = () => shiftMd(1);
+    const mdTodayBtn = document.getElementById('md-today');
+    if (mdTodayBtn) mdTodayBtn.onclick = () => { state.myDayDate = null; state.myDaySelSlot = null; render(); };
+    document.getElementById('btn-md-open-day').onclick = () => { state.selYear = y; state.selMonth = m; state.selDay = d; state.detailTab = 'desc'; state.calView = 'detail'; render(); };
     contentEl.querySelectorAll('[data-mdpick]').forEach((el) => { el.onclick = () => { pickProfileAsActive(profiles.find((p) => p.id === el.dataset.mdpick)); render(); }; });
+    const lTog = document.getElementById('md-lunar-toggle');
+    if (lTog) lTog.onclick = () => { state.myDayLunarOpen = !state.myDayLunarOpen; render(); };
+    const vTog = document.getElementById('md-voc-toggle');
+    if (vTog) vTog.onclick = () => { state.myDayVocOpen = !state.myDayVocOpen; render(); };
+    contentEl.querySelectorAll('[data-mdretro]').forEach((el) => {
+      el.onclick = () => { state.myDayRetroId = state.myDayRetroId === el.dataset.mdretro ? null : el.dataset.mdretro; render(); };
+    });
+    contentEl.querySelectorAll('[data-mdslot]').forEach((el) => {
+      el.onclick = () => { state.myDaySelSlot = +el.dataset.mdslot; state.myDayHourDescOpen = false; render(); };
+    });
+    const hDesc = document.getElementById('md-hour-desc');
+    if (hDesc) hDesc.onclick = () => { state.myDayHourDescOpen = !state.myDayHourDescOpen; render(); };
+    contentEl.querySelectorAll('[data-mdtr]').forEach((el) => {
+      el.onclick = () => { state.myDayTrPlanet = state.myDayTrPlanet === el.dataset.mdtr ? null : el.dataset.mdtr; render(); };
+    });
+    const pTog = document.getElementById('md-period-toggle');
+    if (pTog) pTog.onclick = () => { state.myDayPeriodOpen = !state.myDayPeriodOpen; render(); };
+    const aTog = document.getElementById('md-arc-toggle');
+    if (aTog) aTog.onclick = () => { state.myDayArcOpen = !state.myDayArcOpen; render(); };
     document.getElementById('md-note-save').onclick = () => {
       Storage.setDayNote(noteDateStr, document.getElementById('md-note').value);
       document.getElementById('md-note-st').textContent = '✓ შენახულია';
     };
     document.getElementById('btn-myday-pdf').onclick = () => {
+      const lunarAdvice = lunarDesc?.sections?.find((s) => s.title.includes('რჩევა'));
       openPdfExportModal(openModal, closeModal, () => ({
-        fileName: `my_day_${now.year}_${now.month}_${now.day}.pdf`,
-        title: `ჩემი დღე — ${now.day} ${MONTHS_KA[now.month - 1]}, ${now.year}`,
-        subtitle: `დაბადება: ${pad2(b.d)}.${pad2(b.m)}.${b.y}`,
+        fileName: `my_day_guide_${y}_${m}_${d}.pdf`,
+        title: `დღის გზამკვლევი — ${d} ${MONTHS_KA[m - 1]}, ${y}`,
+        subtitle: `დაბადება: ${pad2(b.d)}.${pad2(b.m)}.${b.y} • ${state.city.nameKa}`,
         sections: [
-          { heading: 'მთვარე და საათი', body: `მთვარის ${formatLunarDayOrdinal(ld)} (${todayInfo.phaseNameKa}) • ${ZODIAC_KA[todayInfo.zodiacSignIndexAtNoon]}\n⏱ ${slot.planet.hourTitleKa}\n✂ ${FAV_LABEL[hc]} • 🌱 ${FAV_LABEL[gd]}` },
-          { heading: 'ციკლები და ბიორიტმები', body: `წელი ${cycles.personalYear} • თვე ${cycles.personalMonth} • დღე ${cycles.personalDay}\nფიზ. ${bio.today.physical}% | ემოც. ${bio.today.emotional}% | გონებ. ${bio.today.intellectual}%\n${bio.summaryKa}` },
-          ...(dc ? [{ heading: `დღის ბარათი: ${dc.code} ${dc.title}`, body: dc.text }] : []),
-          { heading: 'ტრანზიტები', body: tr.aspects.slice(0, 8).map((a) => `• ${a.planet1NameKa} ${a.type.labelKa} ${a.planet2NameKa} (${a.formattedOrb})`).join('\n') || '—' },
-          ...(Storage.getDayNote(noteDateStr) ? [{ heading: 'პირადი შენიშვნა', body: Storage.getDayNote(noteDateStr) }] : [])
+          {
+            heading: '1. მთვარე, მზე და რეკომენდაციები',
+            body: [
+              `00:00-დან: მთვარის ${formatLunarDayOrdinal(dayInfo.startLunarDay)}`,
+              ...dayInfo.transitions.map((t) => `${fmtTime(t.minutes)}-დან: მთვარის ${formatLunarDayOrdinal(t.lunarDay)}${t.isNewMoon ? ' (ახალი მთვარე)' : ''}`),
+              `ფაზა: ${dayInfo.phaseNameKa} (${dayInfo.illuminationPercent}%) • ${ZODIAC_KA[dayInfo.zodiacSignIndexAtNoon]}`,
+              `მზე: ამოსვლა ${fmtTime(sched.sunrise)} • ჩასვლა ${fmtTime(sched.sunset)} • მმართველი: ${sched.dayRuler.nameKa}`,
+              `✂ თმა: ${FAV_LABEL[hc]} • 🌱 ბაღი: ${FAV_LABEL[gd]}`,
+              ...(lunarDesc?.symbols ? [`სიმბოლოები: ${lunarDesc.symbols}`] : []),
+              ...(lunarDesc?.stones ? [`ქვები: ${lunarDesc.stones}`] : []),
+              ...(lunarAdvice ? [`\n${lunarAdvice.title}:\n${lunarAdvice.text}`] : [])
+            ].join('\n')
+          },
+          ...(astro.voidOfCourseIntervals.length || astro.retrogradePlanets.length ? [{
+            heading: 'კურსის გარეშე და რეტროგრადული პლანეტები',
+            body: [
+              ...(astro.voidOfCourseIntervals.length ? [`⚠ კურსის გარეშე: ${astro.voidOfCourseIntervals.map((v) => `${fmtTime(v.startMin)}–${fmtTime(v.endMin)}`).join(', ')}`] : []),
+              ...(astro.retrogradePlanets.length ? [`℞ რეტროგრადული: ${astro.retrogradePlanets.map((r) => `${r.planet.symbol} ${r.planet.nameKa}`).join(', ')}`] : [])
+            ].join('\n')
+          }] : []),
+          ...(selHourInfo ? [{
+            heading: `2. პლანეტარული საათი: ${selHourInfo.nameKa} (${fmtTime(selSlot.startMin)}–${fmtTime(selSlot.endMin)})`,
+            body: [
+              selHourInfo.summary,
+              ...(selHourInfo.recommended?.length ? ['\n✅ რეკომენდებულია:\n' + selHourInfo.recommended.map((x) => `• ${x}`).join('\n')] : []),
+              ...(selHourInfo.notRecommended?.length ? ['\n⛔ არ არის რეკომენდებული:\n' + selHourInfo.notRecommended.map((x) => `• ${x}`).join('\n')] : [])
+            ].join('\n')
+          }] : []),
+          {
+            heading: '3. პირადი ტრანზიტები (astro-seek.com)',
+            body: [
+              ...(upcomingEcl ? [`🌑 მოახლოებული ${upcomingEcl.isSolar ? 'მზის' : 'მთვარის'} დაბნელება (${eclDaysLeft} დღეში): ${upcomingEcl.d} ${MONTHS_KA[upcomingEcl.m - 1]} ${pad2(upcomingEcl.hour)}:${pad2(upcomingEcl.minute)}, ${ZODIAC_KA[upcomingEcl.signIndex]} ${upcomingEcl.formattedDeg}${upcomingEcl.natalHouse ? `, ${upcomingEcl.natalHouse}-ე სახლი` : ''}`] : []),
+              ...(!ch.unknownTime ? (() => {
+                const st = tr.transitingPlanets.find((x) => x.id === 'sun');
+                const mt = tr.transitingPlanets.find((x) => x.id === 'moon');
+                return [
+                  ...(st ? [`• ტრ. მზე ${st.natalHouse}-ე სახლში\n${fcData.transitHouses?.sun?.[String(st.natalHouse)] || ''}`] : []),
+                  ...(mt ? [`• ტრ. მთვარე ${mt.natalHouse}-ე სახლში`] : [])
+                ];
+              })() : []),
+              ...(tr.aspects.length ? ['\nაქტიური ასპექტები:', ...tr.aspects.slice(0, 8).map((a) => `• ${a.planet1NameKa} ${a.type.labelKa} ${a.planet2NameKa} (${a.formattedOrb})`)] : [])
+            ].join('\n') || '—'
+          },
+          {
+            heading: '4. ბედის ბარათი და 52-დღიანი პერიოდი',
+            body: [
+              ...(bc ? [`დაბადების ბარათი: ${bc.code} — ${bc.title}`] : []),
+              ...(curPeriod ? [`პერიოდი: ${curPeriod.symbol} ${curPeriod.nameKa} (${curPeriod.startStr}–${curPeriod.endStr}) — ${curPeriod.themeKa}${pCard ? ` • ${pCard.code} ${pCard.title}` : ''}`] : []),
+              ...(dc ? [`\nდღის ბარათი: ${dc.code} — ${dc.title}\n${dc.text}`] : [])
+            ].join('\n') || '—'
+          },
+          {
+            heading: '5. ციკლები, ბიორიტმები და ასაკის არკანი',
+            body: [
+              `პირადი წელი ${cycles.personalYear} (${cycles.yearThemeKa}) • თვე ${cycles.personalMonth} • დღე ${cycles.personalDay} (${cycles.dayThemeKa})`,
+              `ბიორიტმები: ფიზ. ${bio.today.physical}% | ემოც. ${bio.today.emotional}% | გონებ. ${bio.today.intellectual}%`,
+              bio.summaryKa,
+              `ბედისწერა და ნება: ${dw.currentSummaryKa}`,
+              ...(agePt && ageArc ? [`ასაკის არკანი (${agePt.ageLabel}): №${ageArc.number || agePt.arcana} — ${ageArc.title}\nრჩევა: ${ageArc.advice || ''}`] : [])
+            ].join('\n')
+          },
+          ...(ldDream || wkDream ? [{
+            heading: '6. ამ ღამის სიზმრების გზამკვლევი',
+            body: [
+              ...(ldDream ? [`მთვარის ${formatLunarDayOrdinal(ld)} — ${ldDream.verdict}\n${ldDream.text}`] : []),
+              ...(wkDream ? [`\n${wkDream.nameKa} (${wkDream.planetKa}):\n${wkDream.text}`] : [])
+            ].join('\n')
+          }] : []),
+          ...(Storage.getDayNote(noteDateStr) ? [{ heading: '7. პირადი შენიშვნა', body: Storage.getDayNote(noteDateStr) }] : [])
         ],
-        footer: 'მთვარის კალენდარი • tragos.ru + astro-seek.com'
+        footer: 'tragos.ru • astro-seek.com • beloesolnce.ru / matritsa-sudby.ru / gadalkindom.ru • numero69.ru'
       }));
     };
     return;
