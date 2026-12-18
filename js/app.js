@@ -1540,19 +1540,31 @@ async function renderHoroscopes() {
   const ncCityBtn = document.getElementById('btn-nc-city');
   if (ncCityBtn) {
     ncCityBtn.onclick = () => {
-      openModal(`
-        <div class="bold" style="font-size:17px;margin-bottom:10px">დაბადების ქალაქი</div>
-        ${CITIES.map((c) => {
+      const renderNcList = (q) => {
+        const s = (q || '').trim().toLowerCase();
+        return CITIES.filter((c) => !s || c.nameKa.toLowerCase().includes(s) || c.id.toLowerCase().includes(s)).map((c) => {
           const act = c.id === state.natalCityId;
           return `<div class="row-between clickable" data-ncc="${c.id}" style="padding:10px;border-radius:10px;margin-bottom:4px;background:${act ? 'rgba(242,206,130,0.16)' : 'transparent'}">
             <span class="${act ? 'gold bold' : ''}">${esc(c.nameKa)}</span>
           </div>`;
-        }).join('')}
+        }).join('');
+      };
+      openModal(`
+        <div class="bold" style="font-size:17px;margin-bottom:8px">დაბადების ქალაქი</div>
+        <input class="field" id="nc-city-search" type="search" placeholder="ქალაქის ძებნა..." style="margin-bottom:8px" />
+        <div id="nc-city-list" style="max-height:55vh;overflow-y:auto">${renderNcList('')}</div>
         <button class="btn-primary" style="margin-top:10px" id="m-close">დახურვა</button>
       `);
-      modalBox.querySelectorAll('[data-ncc]').forEach((el) => {
-        el.onclick = () => { state.natalCityId = el.dataset.ncc; closeModal(); render(); };
-      });
+      const bindNcClicks = () => {
+        modalBox.querySelectorAll('[data-ncc]').forEach((el) => {
+          el.onclick = () => { state.natalCityId = el.dataset.ncc; closeModal(); render(); };
+        });
+      };
+      bindNcClicks();
+      document.getElementById('nc-city-search').oninput = (e) => {
+        document.getElementById('nc-city-list').innerHTML = renderNcList(e.target.value);
+        bindNcClicks();
+      };
       document.getElementById('m-close').onclick = closeModal;
     };
   }
@@ -1897,22 +1909,34 @@ async function renderDreams() {
 
 // ==================== MODALS (City, Save Profile, Backup) ====================
 function openCityModal() {
-  openModal(`
-    <div class="gold bold" style="font-size:18px;margin-bottom:10px">აირჩიე ქალაქი / დრო</div>
-    ${CITIES.map((c) => `
+  const renderCityRows = (q) => {
+    const s = (q || '').trim().toLowerCase();
+    return CITIES.filter((c) => !s || c.nameKa.toLowerCase().includes(s) || c.id.toLowerCase().includes(s)).map((c) => `
       <div class="row-between clickable" data-selcity="${c.id}" style="padding:10px 12px;border-radius:10px;margin-bottom:6px;background:${c.id === state.city.id ? 'rgba(242,206,130,0.2)' : 'var(--surface)'};border:1px solid ${c.id === state.city.id ? 'var(--gold)' : 'var(--border)'}">
         <span class="${c.id === state.city.id ? 'gold bold' : ''}">${c.nameKa}</span>
         <span class="muted" style="font-size:12px">${cityDisplayTitle(c).split('(')[1].replace(')', '')}</span>
-      </div>`).join('')}
+      </div>`).join('');
+  };
+  openModal(`
+    <div class="gold bold" style="font-size:18px;margin-bottom:8px">აირჩიე ქალაქი / დრო</div>
+    <input class="field" id="city-search" type="search" placeholder="ქალაქის ძებნა..." style="margin-bottom:8px" />
+    <div id="city-list" style="max-height:55vh;overflow-y:auto">${renderCityRows('')}</div>
     <button class="btn-outline" id="m-close" style="margin-top:8px">დახურვა</button>
   `);
+  const bindCityRows = () => {
+    modalBox.querySelectorAll('[data-selcity]').forEach((el) => {
+      el.onclick = () => {
+        const c = CITIES.find((x) => x.id === el.dataset.selcity);
+        if (c) { Storage.setCity(c); state.city = c; clearAstroCaches(); closeModal(); render(); }
+      };
+    });
+  };
+  bindCityRows();
+  document.getElementById('city-search').oninput = (e) => {
+    document.getElementById('city-list').innerHTML = renderCityRows(e.target.value);
+    bindCityRows();
+  };
   document.getElementById('m-close').onclick = closeModal;
-  modalBox.querySelectorAll('[data-selcity]').forEach((el) => {
-    el.onclick = () => {
-      const c = CITIES.find((x) => x.id === el.dataset.selcity);
-      if (c) { Storage.setCity(c); state.city = c; clearAstroCaches(); closeModal(); render(); }
-    };
-  });
 }
 
 function openSaveProfileModal(birth) {
