@@ -30,16 +30,29 @@ export function getCityOffsetHours(city) {
 }
 
 export function getCityOffsetHoursAt(city, year, month, day) {
+  return getCityOffsetHoursAtDateTime(city, year, month, day, 12, 0);
+}
+
+export function getCityOffsetHoursAtDateTime(city, year, month, day, hour, minute) {
   try {
     const refY = Math.max(1970, Math.min(2037, year));
     const maxDay = new Date(Date.UTC(refY, month, 0)).getUTCDate();
-    const dt = new Date(Date.UTC(refY, month - 1, Math.min(day, maxDay), 12, 0));
+    const dt = new Date(Date.UTC(refY, month - 1, Math.min(day, maxDay), hour, minute));
     const utc = new Date(dt.toLocaleString('en-US', { timeZone: 'UTC' }));
     const loc = new Date(dt.toLocaleString('en-US', { timeZone: city.zoneId }));
     return Math.round((loc - utc) / 60000) / 60;
   } catch {
     return getCityOffsetHours(city);
   }
+}
+
+export function formatOffsetLabel(hours) {
+  const totalMin = Math.round(hours * 60);
+  const sign = totalMin >= 0 ? '+' : '-';
+  const absMin = Math.abs(totalMin);
+  const hh = Math.floor(absMin / 60);
+  const mm = absMin % 60;
+  return mm === 0 ? `UTC${sign}${hh}` : `UTC${sign}${hh}:${String(mm).padStart(2, '0')}`;
 }
 
 export function cityDisplayTitle(city) {

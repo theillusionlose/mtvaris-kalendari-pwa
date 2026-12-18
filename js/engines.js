@@ -1,4 +1,4 @@
-import { getCityOffsetHoursAt } from './storage.js';
+import { getCityOffsetHoursAt, getCityOffsetHoursAtDateTime } from './storage.js';
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
@@ -1053,4 +1053,210 @@ export function calcDestinyMatrixCompat(y1, m1, d1, y2, m2, d2) {
     comb[k] = reduce22(p1[k] + p2[k]);
   }
   return dmBuildMatrix(true, comb, { y1, m1, d1, y2, m2, d2 });
+}
+
+// ==================== NATAL CHART ENGINE (Placidus + JPL J2000 + Meeus) ====================
+const NATAL_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+const SIGN_ELEMENT = ['fire', 'earth', 'air', 'water', 'fire', 'earth', 'air', 'water', 'fire', 'earth', 'air', 'water'];
+const SIGN_MODALITY = ['cardinal', 'fixed', 'mutable', 'cardinal', 'fixed', 'mutable', 'cardinal', 'fixed', 'mutable', 'cardinal', 'fixed', 'mutable'];
+const NATAL_ASPECT_DEFS = [
+  { id: 'CONJUNCTION', labelKa: 'შეერთება', symbol: '☌', angle: 0, orb: 8, nature: 'conjunction' },
+  { id: 'SEXTILE', labelKa: 'სექსტილი', symbol: '⚹', angle: 60, orb: 6, nature: 'harmonious' },
+  { id: 'SQUARE', labelKa: 'კვადრატი', symbol: '□', angle: 90, orb: 7, nature: 'tense' },
+  { id: 'TRINE', labelKa: 'ტრინი', symbol: '△', angle: 120, orb: 7, nature: 'harmonious' },
+  { id: 'OPPOSITION', labelKa: 'ოპოზიცია', symbol: '☍', angle: 180, orb: 8, nature: 'tense' }
+];
+
+function fmtDegInSign(lonDeg) {
+  const degInSign = norm360(lonDeg) % 30;
+  let d = Math.floor(degInSign);
+  const mFrac = (degInSign - d) * 60;
+  let m = Math.floor(mFrac);
+  let s = Math.round((mFrac - m) * 60);
+  if (s >= 60) { s -= 60; m += 1; }
+  if (m >= 60) { m -= 60; d = Math.min(29, d + 1); }
+  return `${d}°${String(m).padStart(2, '0')}′`;
+}
+
+function trueNorthNodeLon(jd) {
+  const t = (jd - 2451545.0) / 36525.0;
+  const t2 = t * t, t3 = t2 * t, t4 = t3 * t;
+  const om = norm360(125.0445479 - 1934.1362891 * t + 0.0020754 * t2 + t3 / 467441.0 - t4 / 60616000.0);
+  const d = (297.8501921 + 445267.1114034 * t - 0.0018819 * t2) * DEG;
+  const m = (357.5291092 + 35999.0502909 * t) * DEG;
+  const mp = (134.9633964 + 477198.8675055 * t) * DEG;
+  const f = (93.2720950 + 483202.0175233 * t) * DEG;
+  return norm360(
+    om - 1.4979 * Math.sin(2 * (d - f)) - 0.1500 * Math.sin(m) - 0.1226 * Math.sin(2 * d) +
+    0.1176 * Math.sin(2 * f) - 0.0801 * Math.sin(2 * (mp - f))
+  );
+}
+
+function placidusCusp(ramcDeg, eps, latRad, house) {
+  const cfg = { 11: [1 / 3, 30, true], 12: [2 / 3, 60, true], 2: [2 / 3, 120, false], 3: [1 / 3, 150, false] }[house];
+  if (!cfg) return null;
+  const [f, off, isUpper] = cfg;
+  let ra = norm360(ramcDeg + off);
+  for (let i = 0; i < 32; i++) {
+    const lon = Math.atan2(Math.sin(ra * DEG), Math.cos(ra * DEG) * Math.cos(eps));
+    const dec = Math.asin(Math.max(-1, Math.min(1, Math.sin(eps) * Math.sin(lon))));
+    const x = -Math.tan(latRad) * Math.tan(dec);
+    if (Math.abs(x) >= 1) return null;
+    const ad = Math.asin(x) * RAD;
+    const sa = isUpper ? 90 - ad : 90 + ad;
+    const raNew = isUpper ? norm360(ramcDeg + f * sa) : norm360(ramcDeg + 180 - f * sa);
+    const delta = Math.abs((((raNew - ra + 180) % 360) + 360) % 360 - 180);
+    ra = raNew;
+    if (delta < 1e-6) break;
+  }
+  return norm360(Math.atan2(Math.sin(ra * DEG), Math.cos(ra * DEG) * Math.cos(eps)) * RAD);
+}
+
+function natalHouseOfLon(lon, cusps) {
+  for (let h = 0; h < 12; h++) {
+    const start = cusps[h], end = cusps[(h + 1) % 12];
+    const span = norm360(end - start);
+    const offset = norm360(lon - start);
+    if (offset < span) {
+      const dist = norm360(end - lon);
+      return { house: h + 1, nearNext: dist < 5.0 ? ((h + 1) % 12) + 1 : null, dist };
+    }
+  }
+  return { house: 1, nearNext: null, dist: null };
+}
+
+function natalDomTempId(list) {
+  const counts = { choleric: 0, sanguine: 0, phlegmatic: 0, melancholic: 0 };
+  for (const p of list) {
+    if (p.element === 'fire') counts.choleric++;
+    else if (p.element === 'air') counts.sanguine++;
+    else if (p.element === 'water') counts.phlegmatic++;
+    else counts.melancholic++;
+  }
+  return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+}
+
+export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null) {
+  const hh = Math.max(0, Math.min(23, Math.trunc(hour)));
+  const mm = Math.max(0, Math.min(59, Math.trunc(minute)));
+  const offsetHours = tzOverride !== null ? tzOverride : getCityOffsetHoursAtDateTime(city, y, m, d, hh, mm);
+  const utHours = hh + mm / 60 - offsetHours;
+  const jd = julianDay(y, m, d, utHours);
+
+  const t = (jd - 2451545.0) / 36525.0;
+  const eps = (23.4392911 - 0.013004167 * t - 1.638889e-7 * t * t + 5.036111e-7 * t * t * t) * DEG;
+  const gmst = norm360(280.46061837 + 360.98564736629 * (jd - 2451545.0) + 0.000387933 * t * t - t * t * t / 38710000.0);
+  const ramc = norm360(gmst + city.lon);
+  const latRad = city.lat * DEG;
+
+  const mc = norm360(Math.atan2(Math.sin(ramc * DEG), Math.cos(ramc * DEG) * Math.cos(eps)) * RAD);
+  const asc = norm360(Math.atan2(Math.cos(ramc * DEG), -(Math.sin(ramc * DEG) * Math.cos(eps) + Math.tan(latRad) * Math.sin(eps))) * RAD);
+
+  const c11 = placidusCusp(ramc, eps, latRad, 11);
+  const c12 = placidusCusp(ramc, eps, latRad, 12);
+  const c2 = placidusCusp(ramc, eps, latRad, 2);
+  const c3 = placidusCusp(ramc, eps, latRad, 3);
+
+  const hasPlacidus = c11 !== null && c12 !== null && c2 !== null && c3 !== null;
+  const houseSystem = hasPlacidus ? 'Placidus' : 'Equal';
+  const cuspDegs = hasPlacidus
+    ? [asc, c2, c3, norm360(mc + 180), norm360(c11 + 180), norm360(c12 + 180), norm360(asc + 180), norm360(c2 + 180), norm360(c3 + 180), mc, c11, c12]
+    : Array.from({ length: 12 }, (_, idx) => norm360(asc + idx * 30));
+
+  const houses = cuspDegs.map((lon, idx) => ({
+    house: idx + 1, roman: NATAL_ROMAN[idx], lonDeg: lon, signIndex: Math.floor(lon / 30) % 12, formattedDeg: fmtDegInSign(lon)
+  }));
+
+  const bodyDefs = [
+    ['sun', '☉', 'მზე'], ['moon', '☽', 'მთვარე'], ['mercury', '☿', 'მერკური'], ['venus', '♀', 'ვენერა'],
+    ['mars', '♂', 'მარსი'], ['jupiter', '♃', 'იუპიტერი'], ['saturn', '♄', 'სატურნი'], ['uranus', '♅', 'ურანი'],
+    ['neptune', '♆', 'ნეპტუნი'], ['pluto', '♇', 'პლუტონი'], ['northNode', '☊', 'ჩრდ. კვანძი'], ['southNode', '☋', 'სამხრ. კვანძი']
+  ];
+
+  const lonAt = (id, atJd) => {
+    if (id === 'sun') return sunLongitude(atJd);
+    if (id === 'moon') return moonPosition(atJd).lonApp;
+    if (id === 'northNode') return trueNorthNodeLon(atJd);
+    if (id === 'southNode') return norm360(trueNorthNodeLon(atJd) + 180);
+    return geoLon(id, atJd);
+  };
+
+  const planets = bodyDefs.map(([id, symbol, nameKa]) => {
+    const lonDeg = lonAt(id, jd);
+    const retro = id === 'northNode' || id === 'southNode' ? true
+      : (id === 'sun' || id === 'moon' ? false : signedDiff(geoLon(id, jd + 0.5), geoLon(id, jd - 0.5)) < 0);
+    const signIndex = Math.floor(lonDeg / 30) % 12;
+    const hInfo = natalHouseOfLon(lonDeg, cuspDegs);
+    return {
+      id, symbol, nameKa, lonDeg, signIndex, degInSign: lonDeg % 30, formattedDeg: fmtDegInSign(lonDeg),
+      house: hInfo.house, nearNextHouse: hInfo.nearNext, distToNextCuspDeg: hInfo.dist,
+      isRetrograde: retro, element: SIGN_ELEMENT[signIndex], modality: SIGN_MODALITY[signIndex]
+    };
+  });
+
+  const aspects = [];
+  const jdNext = jd + 0.05;
+  for (let i = 0; i < planets.length; i++) {
+    for (let j = i + 1; j < planets.length; j++) {
+      const p1 = planets[i], p2 = planets[j];
+      if ((p1.id === 'northNode' && p2.id === 'southNode') || (p1.id === 'southNode' && p2.id === 'northNode')) continue;
+      const diff = Math.abs(signedDiff(p1.lonDeg, p2.lonDeg));
+      for (const aDef of NATAL_ASPECT_DEFS) {
+        const orb = Math.abs(diff - aDef.angle);
+        if (orb <= aDef.orb) {
+          const orbNext = Math.abs(Math.abs(signedDiff(lonAt(p1.id, jdNext), lonAt(p2.id, jdNext))) - aDef.angle);
+          const om = Math.floor(orb), oMin = Math.min(59, Math.round((orb - om) * 60));
+          aspects.push({
+            planet1Id: p1.id, planet1Symbol: p1.symbol, planet1NameKa: p1.nameKa,
+            planet2Id: p2.id, planet2Symbol: p2.symbol, planet2NameKa: p2.nameKa,
+            type: aDef, orbDeg: orb, formattedOrb: `${om}°${String(oMin).padStart(2, '0')}′`, isApplying: orbNext < orb
+          });
+          break;
+        }
+      }
+    }
+  }
+  aspects.sort((a, b) => a.orbDeg - b.orbDeg);
+
+  const main10 = planets.slice(0, 10);
+  const elementsList = ['fire', 'air', 'water', 'earth'];
+  const crossesList = ['cardinal', 'fixed', 'mutable'];
+  const grid = {};
+  for (const cr of crossesList) {
+    grid[cr] = {};
+    for (const el of elementsList) grid[cr][el] = main10.filter((p) => p.modality === cr && p.element === el).length;
+  }
+  const elementTotals = Object.fromEntries(elementsList.map((el) => [el, main10.filter((p) => p.element === el).length]));
+  const crossTotals = Object.fromEntries(crossesList.map((cr) => [cr, main10.filter((p) => p.modality === cr).length]));
+
+  const sunP = main10[0];
+  const domEl = elementsList.reduce((best, el) => (elementTotals[el] * 10 + (el === sunP.element ? 1 : 0) > elementTotals[best] * 10 + (best === sunP.element ? 1 : 0) ? el : best), elementsList[0]);
+  const domCr = crossesList.reduce((best, cr) => (crossTotals[cr] * 10 + (cr === sunP.modality ? 1 : 0) > crossTotals[best] * 10 + (best === sunP.modality ? 1 : 0) ? cr : best), crossesList[0]);
+  const synIdx = SIGN_ELEMENT.findIndex((el, i) => el === domEl && SIGN_MODALITY[i] === domCr);
+  const synthesisSignIndex = synIdx >= 0 ? synIdx : sunP.signIndex;
+
+  const stageSpecs = [
+    ['0–3 წ.', '☉ ☽', 2], ['3–7 წ.', '☉ ☽ ☿ ♀ ♂', 5],
+    ['7–37 წ.', '☉ ☽ ☿ ♀ ♂ ♃ ♄', 7], ['37+ წ.', 'ყველა 10 პლანეტა', 10]
+  ];
+  const ageTemperaments = stageSpecs.map(([periodKa, planetsLabel, count]) => {
+    const sub = main10.slice(0, count);
+    return {
+      periodKa, planetsLabel,
+      fire: sub.filter((p) => p.element === 'fire').length,
+      air: sub.filter((p) => p.element === 'air').length,
+      water: sub.filter((p) => p.element === 'water').length,
+      earth: sub.filter((p) => p.element === 'earth').length,
+      dominantId: natalDomTempId(sub)
+    };
+  });
+
+  return {
+    hour: hh, minute: mm, city, offsetHours, houseSystem,
+    planets, houses, aspects,
+    ascSignIndex: Math.floor(asc / 30) % 12, ascFormatted: fmtDegInSign(asc),
+    mcSignIndex: Math.floor(mc / 30) % 12, mcFormatted: fmtDegInSign(mc),
+    sunSignIndex: main10[0].signIndex, moonSignIndex: main10[1].signIndex,
+    grid, elementTotals, crossTotals, synthesisSignIndex, ageTemperaments
+  };
 }

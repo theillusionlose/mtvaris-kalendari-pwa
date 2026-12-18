@@ -1,4 +1,4 @@
-import { CITIES, Storage, cityDisplayTitle, getNowInCity } from './storage.js';
+import { CITIES, Storage, cityDisplayTitle, formatOffsetLabel, getNowInCity } from './storage.js';
 import {
   MONTHS_KA, ZODIAC_KA, ZODIAC_SYMBOLS, CELL_TITLES_KA, CELL_SHORT_KA,
   RUNE_SYMBOLS, EASTERN_SYMBOLS, FAV_LABEL, FAV_COLOR,
@@ -7,7 +7,7 @@ import {
   haircutRating, gardenRating,
   computePlanetarySchedule, getCurrentPlanetarySlot, computeAstroEvents,
   calcNumerology, calcCompatibility, calcDestinyWillGraph,
-  calcDestinyMatrix, calcDestinyMatrixCompat, calcHoroscopes,
+  calcDestinyMatrix, calcDestinyMatrixCompat, calcNatalChart, calcHoroscopes,
   calcLoveYearly, calcLoveRelationship, isRedSuit, moonPhaseSvg
 } from './engines.js';
 
@@ -56,9 +56,13 @@ const state = {
   dmSelectedChakra: null,
   dmOpenSections: { tail: true, channel: true, lineage: false, purpose: true, chakras: true, ages: false },
   // Horoscopes
-  horoTopTab: 'five', // five | lovecards
+  horoTopTab: 'five', // five | lovecards | natal
   horoSys: 'eastern',
   loveSubMode: 'personal', // personal | rel
+  natalTime: { h: 12, min: 0 },
+  natalCityId: Storage.getCity().id,
+  natalSelectedPlanet: 'sun',
+  natalOpenSections: { planets: true, houses: false, aspects: true, elements: true },
   // Oracles
   oracleDeck: 'iching', // iching | lenormand | angels | osho
   ichingSubTab: 'cast', // cast | library | history
@@ -1083,6 +1087,95 @@ async function renderNumerology() {
   if (dwGuideBtn) dwGuideBtn.onclick = () => { state.dwGuideOpen = !state.dwGuideOpen; render(); };
 }
 
+const NATAL_EL_COLORS = {
+  fire: '#E68383',
+  earth: '#5DD39E',
+  air: '#F2CE82',
+  water: '#7B93F5'
+};
+
+function renderNatalWheelSvg(chart) {
+  const S = 360, cx = 180, cy = 180;
+  const rOuter = 165, rZodIn = 133, rPl = 110, rAsp = 83;
+  const ascLon = chart.houses[0]?.lonDeg ?? 0;
+  const norm = (x) => ((x % 360) + 360) % 360;
+  const sRad = (lon) => ((180 - norm(lon - ascLon)) * Math.PI) / 180;
+  const pt = (lon, r) => {
+    const a = sRad(lon);
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+  };
+
+  let segs = '';
+  const elArr = ['fire', 'earth', 'air', 'water'];
+  for (let s = 0; s < 12; s++) {
+    const lon1 = s * 30, lon2 = lon1 + 30;
+    const [ox1, oy1] = pt(lon1, rOuter), [ox2, oy2] = pt(lon2, rOuter);
+    const [ix1, iy1] = pt(lon1, rZodIn), [ix2, iy2] = pt(lon2, rZodIn);
+    const col = NATAL_EL_COLORS[elArr[s % 4]];
+    segs += `<path d="M ${ox1.toFixed(1)} ${oy1.toFixed(1)} A ${rOuter} ${rOuter} 0 0 0 ${ox2.toFixed(1)} ${oy2.toFixed(1)} L ${ix2.toFixed(1)} ${iy2.toFixed(1)} A ${rZodIn} ${rZodIn} 0 0 1 ${ix1.toFixed(1)} ${iy1.toFixed(1)} Z" fill="${col}" fill-opacity="0.14" stroke="#263459" stroke-width="0.9" />`;
+    const [mx, my] = pt(lon1 + 15, (rOuter + rZodIn) / 2);
+    segs += `<text x="${mx.toFixed(1)}" y="${(my + 4.5).toFixed(1)}" text-anchor="middle" fill="${col}" font-size="13">${ZODIAC_SYMBOLS[s]}</text>`;
+  }
+
+  let cusps = '';
+  for (let i = 0; i < 12; i++) {
+    const h = chart.houses[i], nh = chart.houses[(i + 1) % 12];
+    const isAx = h.house === 1 || h.house === 4 || h.house === 7 || h.house === 10;
+    const [x1, y1] = pt(h.lonDeg, rAsp), [x2, y2] = pt(h.lonDeg, rZodIn);
+    cusps += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${isAx ? 'rgba(242,206,130,0.75)' : 'rgba(38,52,89,0.85)'}" stroke-width="${isAx ? 1.8 : 0.9}" />`;
+    const midLon = norm(h.lonDeg + norm(nh.lonDeg - h.lonDeg) / 2);
+    const [hx, hy] = pt(midLon, rAsp - 11);
+    cusps += `<text x="${hx.toFixed(1)}" y="${(hy + 3.2).toFixed(1)}" text-anchor="middle" fill="#99A7C9" font-size="9">${h.roman}</text>`;
+  }
+
+  const pMap = Object.fromEntries(chart.planets.map((p) => [p.id, p]));
+  let asps = '';
+  for (const asp of chart.aspects) {
+    const p1 = pMap[asp.planet1Id], p2 = pMap[asp.planet2Id];
+    if (!p1 || !p2) continue;
+    const [x1, y1] = pt(p1.lonDeg, rAsp), [x2, y2] = pt(p2.lonDeg, rAsp);
+    const col = asp.type.nature === 'harmonious' ? 'rgba(93,211,158,0.55)' : asp.type.nature === 'tense' ? 'rgba(230,131,131,0.55)' : 'rgba(242,206,130,0.65)';
+    asps += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="1" />`;
+  }
+
+  const sorted = [...chart.planets].sort((a, b) => a.lonDeg - b.lonDeg);
+  const disp = sorted.map((p) => p.lonDeg);
+  for (let pass = 0; pass < 5; pass++) {
+    for (let i = 0; i < sorted.length; i++) {
+      const j = (i + 1) % sorted.length;
+      const diff = norm(disp[j] - disp[i]);
+      if (diff < 10.5) {
+        const push = (10.5 - diff) / 2;
+        disp[i] = norm(disp[i] - push);
+        disp[j] = norm(disp[j] + push);
+      }
+    }
+  }
+
+  let glyphs = '';
+  for (let i = 0; i < sorted.length; i++) {
+    const p = sorted[i];
+    const [ex, ey] = pt(p.lonDeg, rZodIn), [dx, dy] = pt(disp[i], rPl);
+    glyphs += `<line x1="${ex.toFixed(1)}" y1="${ey.toFixed(1)}" x2="${dx.toFixed(1)}" y2="${dy.toFixed(1)}" stroke="rgba(242,206,130,0.45)" stroke-width="0.8" />`;
+    glyphs += `<text x="${dx.toFixed(1)}" y="${(dy + 4.5).toFixed(1)}" text-anchor="middle" fill="#F1F5FF" font-size="13.5" font-weight="700">${p.symbol}</text>`;
+    if (p.isRetrograde && p.id !== 'northNode' && p.id !== 'southNode') {
+      glyphs += `<text x="${(dx + 7).toFixed(1)}" y="${(dy + 5).toFixed(1)}" fill="#E68383" font-size="7.5">R</text>`;
+    }
+  }
+
+  const [ax, ay] = pt(ascLon, rOuter + 8);
+  const [mx, my] = pt(chart.houses[9]?.lonDeg ?? 0, rOuter + 8);
+  return `<svg viewBox="0 0 ${S} ${S}" style="width:100%;max-width:380px;height:auto;display:block;margin:8px auto 0;user-select:none">
+    ${segs}
+    <circle cx="${cx}" cy="${cy}" r="${rOuter}" fill="none" stroke="#263459" stroke-width="1.4" />
+    <circle cx="${cx}" cy="${cy}" r="${rZodIn}" fill="none" stroke="#263459" stroke-width="1.2" />
+    <circle cx="${cx}" cy="${cy}" r="${rAsp}" fill="none" stroke="rgba(38,52,89,0.75)" stroke-width="1" />
+    ${cusps}${asps}${glyphs}
+    <text x="${ax.toFixed(1)}" y="${(ay + 3).toFixed(1)}" text-anchor="middle" fill="#F2CE82" font-size="8.5" font-weight="700">ASC</text>
+    <text x="${mx.toFixed(1)}" y="${(my + 3).toFixed(1)}" text-anchor="middle" fill="#F2CE82" font-size="8.5" font-weight="700">MC</text>
+  </svg>`;
+}
+
 // ==================== 3. HOROSCOPES & LOVE CARDS TAB ====================
 async function renderHoroscopes() {
   const now = getNowInCity(state.city);
@@ -1282,13 +1375,141 @@ async function renderHoroscopes() {
       `;
     }
     window.__openLoveCard = openCardModal;
+  } else {
+    const ncData = await loadJson('natal_chart_ka.json');
+    const natalCity = CITIES.find((c) => c.id === state.natalCityId) || state.city;
+    const ch = calcNatalChart(state.birth1.y, state.birth1.m, state.birth1.d, state.natalTime.h, state.natalTime.min, natalCity);
+    const offLbl = formatOffsetLabel(ch.offsetHours);
+    const collCard = (key, title, sub, inner) => {
+      const open = !!state.natalOpenSections[key];
+      return `<div class="card">
+        <div class="row-between clickable" data-nc-sec="${key}">
+          <div><div class="gold bold" style="font-size:14.5px">${esc(title)}</div><div class="muted" style="font-size:11.5px">${esc(sub)}</div></div>
+          <span class="gold">${open ? '▴' : '▾'}</span>
+        </div>
+        ${open ? `<div style="margin-top:10px">${inner}</div>` : ''}
+      </div>`;
+    };
+
+    const planetsInner = ch.planets.map((p) => {
+      const isSel = state.natalSelectedPlanet === p.id;
+      const signName = `${ZODIAC_SYMBOLS[p.signIndex]} ${ZODIAC_KA[p.signIndex]}`;
+      const houseLbl = p.nearNextHouse ? `${p.house} → ${p.nearNextHouse} სახლი` : `${p.house} სახლი`;
+      const ov = ncData.planetOverview?.[p.id];
+      const signText = p.id === 'sun' ? ncData.sunSigns?.[String(p.signIndex)]
+        : p.id === 'moon' ? ncData.moonSigns?.[String(p.signIndex)] : '';
+      const signHdr = p.id === 'sun' ? `მზე ${ZODIAC_KA[p.signIndex]}-ში:` : p.id === 'moon' ? `მთვარე ${ZODIAC_KA[p.signIndex]}-ში:` : '';
+      const hText = ncData.planetsInHouses?.[p.id]?.[String(p.house)];
+      const nodeHo = (p.id === 'northNode' || p.id === 'southNode') ? ncData.housesOverview?.[String(p.house)] : null;
+      return `<div class="clickable" data-nc-pl="${p.id}" style="background:${isSel ? 'rgba(9,14,28,0.78)' : 'var(--surface-elev)'};border-radius:10px;padding:9px 10px;margin-bottom:5px">
+        <div class="row-between">
+          <div class="row" style="gap:8px">
+            <span class="gold" style="font-size:17px;width:22px;text-align:center">${p.symbol}</span>
+            <div>
+              <div class="bold" style="font-size:13.5px">${p.nameKa}${p.isRetrograde ? ' (R)' : ''}</div>
+              <div class="muted" style="font-size:11.5px">${signName} ${p.formattedDeg}</div>
+            </div>
+          </div>
+          <span class="bold ${isSel ? 'gold' : ''}" style="font-size:12px">${houseLbl}</span>
+        </div>
+        ${isSel ? `<div class="divider"></div>
+          ${ov ? `<div class="muted" style="font-size:12px;margin-bottom:6px">${esc(ov)}</div>` : ''}
+          ${signText ? `<div class="gold bold" style="font-size:12.5px">${signHdr}</div><div class="prose" style="font-size:13px;margin:2px 0 8px">${esc(signText)}</div>` : ''}
+          ${hText ? `<div class="gold bold" style="font-size:12.5px">${p.nameKa} ${p.house}-ე სახლში:</div><div class="prose" style="font-size:13px;margin-top:2px">${esc(hText)}</div>` : ''}
+          ${!hText && nodeHo ? `<div class="gold bold" style="font-size:12.5px">${esc(nodeHo.title)}:</div><div style="font-size:12.5px;margin-top:2px">${esc(nodeHo.desc)}</div>` : ''}
+        ` : ''}
+      </div>`;
+    }).join('');
+
+    const housesInner = ch.houses.map((h) => {
+      const hm = ncData.housesOverview?.[String(h.house)];
+      return `<div style="background:var(--surface-elev);border-radius:10px;padding:10px;margin-bottom:5px">
+        <div class="row-between"><span class="gold bold" style="font-size:13px">${esc(hm?.title || `${h.roman} სახლი`)}</span><span style="font-size:12.5px">${ZODIAC_SYMBOLS[h.signIndex]} ${ZODIAC_KA[h.signIndex]} ${h.formattedDeg}</span></div>
+        ${hm?.desc ? `<div class="muted" style="font-size:11.5px;margin-top:3px">${esc(hm.desc)}</div>` : ''}
+      </div>`;
+    }).join('');
+
+    const aspectsInner = ch.aspects.length
+      ? ch.aspects.map((a) => {
+          const col = a.type.nature === 'harmonious' ? 'var(--green)' : a.type.nature === 'tense' ? 'var(--coral)' : 'var(--gold)';
+          return `<div class="row-between" style="background:var(--surface-elev);border-radius:8px;padding:7px 10px;margin-bottom:4px;font-size:12.5px">
+            <span>${a.planet1Symbol} ${a.planet1NameKa} ${a.type.symbol} ${a.planet2Symbol} ${a.planet2NameKa}</span>
+            <span class="bold" style="font-size:11.5px;color:${col}">${a.type.labelKa} ${a.formattedOrb}${a.isApplying ? ' ↗' : ''}</span>
+          </div>`;
+        }).join('')
+      : '<div class="muted" style="font-size:13px">ამ კონფიგურაციაში ძირითადი ასპექტები არ ფიქსირდება.</div>';
+
+    const elementsInner = `
+      <div style="display:grid;grid-template-columns:1.35fr 1fr 1fr 1fr 1fr;font-size:10.5px;text-align:center;margin-bottom:5px">
+        <span style="text-align:left;color:var(--muted)">ჯვარი</span>
+        <span class="coral">🔥 ცეცხ.</span><span class="gold">💨 ჰაერ.</span><span style="color:var(--blue)">💧 წყალ.</span><span class="green">🌿 მიწა</span>
+      </div>
+      ${[['cardinal', 'კარდინალური'], ['fixed', 'ფიქსირებული'], ['mutable', 'მუტაბელური']].map(([k, lbl]) => `
+        <div style="display:grid;grid-template-columns:1.35fr 1fr 1fr 1fr 1fr;align-items:center;background:var(--surface-elev);border-radius:8px;padding:6px 8px;margin-bottom:4px;font-size:12px;text-align:center">
+          <span style="text-align:left">${lbl}</span>
+          ${['fire', 'air', 'water', 'earth'].map((el) => {
+            const c = ch.grid[k][el] || 0;
+            return `<span class="${c > 0 ? 'bold' : 'muted'}">${c || '—'}</span>`;
+          }).join('')}
+        </div>`).join('')}
+      <div class="gold bold" style="font-size:12.5px;margin:10px 0 4px">ტემპერამენტი ასაკობრივ პერიოდებში:</div>
+      ${ch.ageTemperaments.map((st) => {
+        const ti = ncData.temperaments?.[st.dominantId];
+        return `<div style="background:var(--surface-elev);border-radius:8px;padding:7px 10px;margin-bottom:4px">
+          <div class="row-between" style="font-size:12px"><b>${st.periodKa} (${st.planetsLabel})</b><b class="gold">${esc(ti?.title || st.dominantId)}</b></div>
+          ${ti ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(ti.desc)}</div>` : ''}
+        </div>`;
+      }).join('')}
+    `;
+
+    body = `
+      ${profilesHtml}
+      <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <span class="bold" style="font-size:14.5px">დაბადების მონაცემები</span>
+          <button class="chip active" id="btn-h-save-prof" style="padding:4px 9px">+ შენახვა</button>
+        </div>
+        <div class="input-row" style="margin-bottom:8px">
+          <input class="field" id="h-d1" type="number" min="1" max="31" value="${state.birth1.d}" placeholder="დღე" />
+          <input class="field" id="h-m1" type="number" min="1" max="12" value="${state.birth1.m}" placeholder="თვე" />
+          <input class="field" id="h-y1" type="number" min="1900" max="2046" value="${state.birth1.y}" placeholder="წელი" />
+        </div>
+        <div style="display:grid;grid-template-columns:0.8fr 0.8fr 1.6fr;gap:8px;align-items:center">
+          <input class="field" id="nc-hr" type="number" min="0" max="23" value="${state.natalTime.h}" placeholder="სთ" />
+          <input class="field" id="nc-mn" type="number" min="0" max="59" value="${state.natalTime.min}" placeholder="წთ" />
+          <button class="city-pill" id="btn-nc-city" style="height:40px;width:100%;text-align:left">📍 ${esc(natalCity.nameKa)} • ${offLbl}</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row-between"><span class="gold bold" style="font-size:15px">ნატალური რუკის ბორბალი</span><span class="muted" style="font-size:11.5px">${esc(natalCity.nameKa)} • ${pad2(ch.hour)}:${pad2(ch.minute)}</span></div>
+        ${renderNatalWheelSvg(ch)}
+      </div>
+
+      <div class="card card-elev" style="border-color:rgba(242,206,130,0.4)">
+        <div class="grid-2" style="gap:8px;margin-bottom:8px">
+          <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">☉ მზე</div><div class="bold" style="font-size:13px">${ZODIAC_SYMBOLS[ch.sunSignIndex]} ${ZODIAC_KA[ch.sunSignIndex]}</div></div>
+          <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">☽ მთვარე</div><div class="bold" style="font-size:13px">${ZODIAC_SYMBOLS[ch.moonSignIndex]} ${ZODIAC_KA[ch.moonSignIndex]}</div></div>
+          <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">ASC ასცენდენტი</div><div class="bold" style="font-size:12.5px">${ZODIAC_SYMBOLS[ch.ascSignIndex]} ${ZODIAC_KA[ch.ascSignIndex]} ${ch.ascFormatted}</div></div>
+          <div class="card" style="margin:0;padding:9px"><div class="gold-dim bold" style="font-size:10.5px">MC ზენიტი</div><div class="bold" style="font-size:12.5px">${ZODIAC_SYMBOLS[ch.mcSignIndex]} ${ZODIAC_KA[ch.mcSignIndex]} ${ch.mcFormatted}</div></div>
+        </div>
+        <div class="muted" style="font-size:11.5px">სინთეზის ნიშანი: ${ZODIAC_SYMBOLS[ch.synthesisSignIndex]} ${ZODIAC_KA[ch.synthesisSignIndex]} • სახლები: ${ch.houseSystem}</div>
+      </div>
+
+      ${collCard('planets', 'პლანეტები ნიშნებსა და სახლებში (12 წერტილი)', 'დააჭირეთ პლანეტას სრული განმარტებისთვის', planetsInner)}
+      ${collCard('houses', `სახლების კუსპიდები (${ch.houseSystem}, I–XII)`, '12 ასტროლოგიური სახლი და ცხოვრების სფეროები', housesInner)}
+      ${collCard('aspects', `ასპექტები (${ch.aspects.length})`, 'შეერთება • სექსტილი • კვადრატი • ტრინი • ოპოზიცია', aspectsInner)}
+      ${collCard('elements', 'სტიქიები, ჯვრები და ტემპერამენტი', `ცეცხლი ${ch.elementTotals.fire} • ჰაერი ${ch.elementTotals.air} • წყალი ${ch.elementTotals.water} • მიწა ${ch.elementTotals.earth}`, elementsInner)}
+      <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">განმარტებები: tragos.ru/astrology/natal-chart (პლანეტები სახლებში, მზე და მთვარე ნიშნებში) • გამოთვლა: JPL J2000 / Jean Meeus / Placidus</div>
+    `;
   }
 
   contentEl.innerHTML = `
-    <div class="page-header"><div><h1 class="page-title">ჰოროსკოპი და ბარათები</h1><div class="subtitle">5 ჰოროსკოპი • 53 ბედის ბარათი</div></div></div>
+    <div class="page-header"><div><h1 class="page-title">ჰოროსკოპი და ბარათები</h1><div class="subtitle">5 ჰოროსკოპი • ბედის ბარათები • ნატალური რუკა</div></div></div>
     <div class="tabs">
-      <button class="tab-btn ${state.horoTopTab === 'five' ? 'active' : ''}" data-ht="five">5-ერთში ჰოროსკოპი</button>
-      <button class="tab-btn ${state.horoTopTab === 'lovecards' ? 'active' : ''}" data-ht="lovecards">ბედის ბარათები</button>
+      <button class="tab-btn ${state.horoTopTab === 'five' ? 'active' : ''}" data-ht="five" style="font-size:12px">5 ჰოროსკოპი</button>
+      <button class="tab-btn ${state.horoTopTab === 'lovecards' ? 'active' : ''}" data-ht="lovecards" style="font-size:12px">ბედის ბარათები</button>
+      <button class="tab-btn ${state.horoTopTab === 'natal' ? 'active' : ''}" data-ht="natal" style="font-size:12px">ნატალური რუკა</button>
     </div>
     ${body}
   `;
@@ -1298,6 +1519,43 @@ async function renderHoroscopes() {
   contentEl.querySelectorAll('[data-hpick]').forEach((b) => { b.onclick = () => { const [y, m, d] = b.dataset.hpick.split('-').map(Number); state.birth1 = { y, m, d }; render(); }; });
   contentEl.querySelectorAll('[data-lm]').forEach((b) => { b.onclick = () => { state.loveSubMode = b.dataset.lm; render(); }; });
   contentEl.querySelectorAll('[data-lcard]').forEach((el) => { el.onclick = () => window.__openLoveCard?.(+el.dataset.lcard); });
+  contentEl.querySelectorAll('[data-nc-sec]').forEach((el) => {
+    el.onclick = () => { const k = el.dataset.ncSec; state.natalOpenSections[k] = !state.natalOpenSections[k]; render(); };
+  });
+  contentEl.querySelectorAll('[data-nc-pl]').forEach((el) => {
+    el.onclick = () => { const id = el.dataset.ncPl; state.natalSelectedPlanet = state.natalSelectedPlanet === id ? '' : id; render(); };
+  });
+
+  const ncHr = document.getElementById('nc-hr'), ncMn = document.getElementById('nc-mn');
+  if (ncHr && ncMn) {
+    const onT = () => {
+      const hh = parseInt(ncHr.value, 10), mm = parseInt(ncMn.value, 10);
+      if (!Number.isNaN(hh) && hh >= 0 && hh <= 23 && !Number.isNaN(mm) && mm >= 0 && mm <= 59) {
+        state.natalTime = { h: hh, min: mm };
+        render();
+      }
+    };
+    ncHr.onchange = onT; ncMn.onchange = onT;
+  }
+  const ncCityBtn = document.getElementById('btn-nc-city');
+  if (ncCityBtn) {
+    ncCityBtn.onclick = () => {
+      openModal(`
+        <div class="bold" style="font-size:17px;margin-bottom:10px">დაბადების ქალაქი</div>
+        ${CITIES.map((c) => {
+          const act = c.id === state.natalCityId;
+          return `<div class="row-between clickable" data-ncc="${c.id}" style="padding:10px;border-radius:10px;margin-bottom:4px;background:${act ? 'rgba(242,206,130,0.16)' : 'transparent'}">
+            <span class="${act ? 'gold bold' : ''}">${esc(c.nameKa)}</span>
+          </div>`;
+        }).join('')}
+        <button class="btn-primary" style="margin-top:10px" id="m-close">დახურვა</button>
+      `);
+      modalBox.querySelectorAll('[data-ncc]').forEach((el) => {
+        el.onclick = () => { state.natalCityId = el.dataset.ncc; closeModal(); render(); };
+      });
+      document.getElementById('m-close').onclick = closeModal;
+    };
+  }
 
   const hSaveBtn = document.getElementById('btn-h-save-prof');
   if (hSaveBtn) hSaveBtn.onclick = () => openSaveProfileModal(state.birth1);
