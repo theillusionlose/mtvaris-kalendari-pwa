@@ -12,6 +12,10 @@ import {
   calcLoveYearly, calcLoveRelationship, isRedSuit, moonPhaseSvg,
   ELECTIONAL_GOALS, calcPersonalCycles, calcBiorhythms, findBestDays, calcEclipses, calcMonthlyTransits
 } from './engines.js';
+import {
+  VERDICT_META, MEDICAL_CATEGORIES, MEDICAL_PROCEDURES,
+  parseCustomProcedure, evaluateMedicalDateTime, findBestMedicalDays
+} from './medical_engine.js';
 import { openPdfExportModal } from './pdf.js';
 
 if ('serviceWorker' in navigator) {
@@ -35,8 +39,15 @@ const state = {
   tab: 'calendar',
   city: Storage.getCity(),
   // Calendar sub-navigation
-  calView: 'years', // years | myday | finder | eclipses | months | days | detail
+  calView: 'years', // years | myday | medical | finder | eclipses | months | days | detail
   showAllYears: false,
+  medMode: 'check', // check | find
+  medDate: null,
+  medTime: null,
+  medCat: 'all',
+  medSelectedIds: [],
+  medCustom: '',
+  medRange: 30,
   myDayDate: null,
   myDaySelSlot: null,
   myDayLunarOpen: false,
@@ -280,10 +291,11 @@ async function renderCalendar() {
         ${astro.retrogradePlanets.length ? `<div class="blue" style="font-size:12px;margin-top:3px">℞ რეტროგრადული: ${astro.retrogradePlanets.map((r) => `${r.planet.symbol} ${r.planet.nameKa}`).join(', ')}</div>` : ''}
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">
-        <div class="card clickable" id="btn-myday" style="margin:0;padding:10px 6px;text-align:center;border-color:rgba(242,206,130,0.35)"><div style="font-size:18px">✨</div><div class="bold" style="font-size:11.5px;margin-top:2px">ჩემი დღე</div></div>
-        <div class="card clickable" id="btn-finder" style="margin:0;padding:10px 6px;text-align:center;border-color:rgba(242,206,130,0.35)"><div style="font-size:18px">🔍</div><div class="bold" style="font-size:11.5px;margin-top:2px">საუკეთესო დღე</div></div>
-        <div class="card clickable" id="btn-eclipses" style="margin:0;padding:10px 6px;text-align:center;border-color:rgba(242,206,130,0.35)"><div style="font-size:18px">🌑</div><div class="bold" style="font-size:11.5px;margin-top:2px">დაბნელებები</div></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+        <div class="card clickable" id="btn-myday" style="margin:0;padding:10px 8px;display:flex;align-items:center;justify-content:center;gap:6px;border-color:rgba(242,206,130,0.35)"><span style="font-size:17px">✨</span><span class="bold" style="font-size:12px">ჩემი დღე</span></div>
+        <div class="card clickable" id="btn-medical" style="margin:0;padding:10px 8px;display:flex;align-items:center;justify-content:center;gap:6px;border-color:rgba(242,206,130,0.35)"><span style="font-size:17px">🩺</span><span class="bold" style="font-size:12px">სამედიცინო</span></div>
+        <div class="card clickable" id="btn-finder" style="margin:0;padding:10px 8px;display:flex;align-items:center;justify-content:center;gap:6px;border-color:rgba(242,206,130,0.35)"><span style="font-size:17px">🔍</span><span class="bold" style="font-size:12px">საუკეთესო დღე</span></div>
+        <div class="card clickable" id="btn-eclipses" style="margin:0;padding:10px 8px;display:flex;align-items:center;justify-content:center;gap:6px;border-color:rgba(242,206,130,0.35)"><span style="font-size:17px">🌑</span><span class="bold" style="font-size:12px">დაბნელებები</span></div>
       </div>
 
       <div class="bold" style="font-size:16px;margin:10px 0 8px">აირჩიე წელი</div>
@@ -304,6 +316,7 @@ async function renderCalendar() {
     document.getElementById('btn-profiles').onclick = openProfilesModal;
     document.getElementById('btn-backup').onclick = openBackupModal;
     document.getElementById('btn-myday').onclick = () => { state.calView = 'myday'; window.scrollTo(0, 0); render(); };
+    document.getElementById('btn-medical').onclick = () => { state.calView = 'medical'; window.scrollTo(0, 0); render(); };
     document.getElementById('btn-finder').onclick = () => { state.calView = 'finder'; window.scrollTo(0, 0); render(); };
     document.getElementById('btn-eclipses').onclick = () => { state.calView = 'eclipses'; window.scrollTo(0, 0); render(); };
     document.getElementById('btn-today').onclick = () => {
@@ -726,6 +739,269 @@ async function renderCalendar() {
         ],
         footer: 'tragos.ru • astro-seek.com • beloesolnce.ru / matritsa-sudby.ru / gadalkindom.ru • numero69.ru'
       }));
+    };
+    return;
+  }
+
+  if (state.calView === 'medical') {
+    const md = state.medDate || { y: now.year, m: now.month, d: now.day };
+    const mt = state.medTime || { h: now.hour, min: now.minute };
+    const filteredProcs = state.medCat === 'all'
+      ? MEDICAL_PROCEDURES
+      : MEDICAL_PROCEDURES.filter((p) => p.category === state.medCat);
+    const selSet = new Set(state.medSelectedIds);
+    const customClean = (state.medCustom || '').trim();
+    const customPreview = customClean ? parseCustomProcedure(customClean) : null;
+    const renderCustomHint = (cp) => {
+      if (!cp) return '';
+      if (cp.recognized) {
+        const sTxt = cp.organSigns.length ? cp.organSigns.map((i) => ZODIAC_KA[i]).join(', ') : 'ზოგადი ტიპი';
+        return `<div class="green" style="font-size:11.5px;margin-top:4px">✓ ამოცნობილია ზონა/ტიპი: ${esc(sTxt)}</div>`;
+      }
+      return '<div class="gold" style="font-size:11.5px;margin-top:4px">ℹ ზუსტი ორგანო ვერ განისაზღვრა — შეფასება მოხდება მხოლოდ ზოგადი წესებით.</div>';
+    };
+
+    const report = state.medMode === 'check'
+      ? evaluateMedicalDateTime(md.y, md.m, md.d, mt.h, mt.min, state.city, state.medSelectedIds, state.medCustom)
+      : null;
+    const bestDays = findBestMedicalDays(now.year, now.month, now.day, state.medRange, state.city, state.medSelectedIds, state.medCustom);
+
+    const bestCardHtml = (bd, idx) => {
+      const vm = VERDICT_META[bd.verdict];
+      const ws = bd.windows.map((w) => `${w.rangeLabel} (${w.planetsLabel})`).join(', ');
+      return `<div class="card card-elev clickable" data-medbd="${idx}" style="border-color:${vm.color}">
+        <div class="row-between">
+          <span class="gold bold" style="font-size:13.5px">${esc(bd.dateLabel)} (${esc(bd.weekdayKa)})</span>
+          <span class="bold" style="color:${vm.color};font-size:11.5px">${vm.labelKa} • ${bd.bestScore}</span>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-top:2px">${ZODIAC_SYMBOLS[bd.moonSignIndex]} ${esc(bd.summaryKa)} (${bd.illuminationPercent}%)</div>
+        <div style="font-size:12px;margin-top:3px">საათები: ${esc(ws)}</div>
+      </div>`;
+    };
+
+    let modeResultsHtml = '';
+    if (state.medMode === 'check' && report) {
+      const vm = VERDICT_META[report.overallVerdict];
+      modeResultsHtml = `
+        <div class="card card-elev" style="border-color:${vm.color}">
+          <div class="row-between">
+            <span class="bold" style="color:${vm.color};font-size:18px">${vm.labelKa}</span>
+            <span class="bold" style="color:${vm.color};font-size:18px">${report.overallScore}/100</span>
+          </div>
+          <div style="font-size:12.5px;margin-top:4px">${report.d} ${MONTHS_KA[report.m - 1]}, ${report.y} • ${pad2(report.hour)}:${pad2(report.minute)}</div>
+          <div class="muted" style="font-size:12px;margin-top:2px">${ZODIAC_SYMBOLS[report.moonSignIndex]} მთვარე ${ZODIAC_KA[report.moonSignIndex]}-ში • ${report.phaseNameKa} (${report.illuminationPercent}%)</div>
+        </div>
+        <div class="card">
+          <div class="gold bold" style="font-size:14.5px;margin-bottom:6px">ამ დროის სამედიცინო-ასტროლოგიური სურათი</div>
+          <div style="font-size:12.5px;line-height:1.45">• მოწყვლადი ორგანოები: ${esc(report.moonOrgansKa)} <span class="muted">[Astro-Seek]</span></div>
+          ${report.zodiacTransitionKa ? `<div class="gold" style="font-size:12px;margin-top:3px">• ${esc(report.zodiacTransitionKa)}</div>` : ''}
+          <div style="font-size:12.5px;margin-top:4px">• პლანეტარული საათი: ${esc(report.planetaryHourTitleKa)}</div>
+          <div class="muted" style="font-size:11.5px;margin-left:10px">${esc(report.planetaryHourNoteKa)} [tragos.ru]</div>
+          ${report.vocRangesKa ? `<div class="${report.isVocNow ? 'coral' : 'gold'}" style="font-size:12px;margin-top:4px">• ⚠ კურსის გარეშე: ${esc(report.vocRangesKa)}${report.isVocNow ? ' (ამ საათზე აქტიურია!)' : ''}</div>` : ''}
+          ${report.activeRetros.length ? `<div class="blue" style="font-size:12px;margin-top:4px">• ℞ რეტროგრადული: ${report.activeRetros.map((r) => `${r.symbol} ${r.nameKa}`).join(', ')}</div>` : ''}
+          ${report.eclipseWarningKa ? `<div class="coral bold" style="font-size:12px;margin-top:4px">• 🌑 დაბნელების ფანჯარა: ${esc(report.eclipseWarningKa)}</div>` : ''}
+          ${report.moonAspectsKa.length ? `<div style="font-size:12px;margin-top:4px">• მთვარის ასპექტები: ${esc(report.moonAspectsKa.join(' • '))}</div>` : ''}
+        </div>
+        ${report.procedureResults.map((pr) => {
+          const pm = VERDICT_META[pr.verdict];
+          return `<div class="card" style="border-color:${pm.color}">
+            <div class="row-between" style="margin-bottom:5px">
+              <span class="bold" style="font-size:13.5px">${esc(pr.nameKa)}</span>
+              <span class="bold" style="color:${pm.color};font-size:11.5px">${pm.labelKa} (${pr.score})</span>
+            </div>
+            ${pr.reasons.map((rs) => {
+              const icon = rs.positive === true ? '✓' : rs.positive === false ? '✕' : 'ℹ';
+              const clr = rs.positive === true ? 'var(--green)' : rs.positive === false ? 'var(--coral)' : 'var(--gold)';
+              return `<div style="color:${clr};font-size:12px;line-height:1.4;margin-bottom:3px">${icon} ${esc(rs.textKa)} [${esc(rs.sourceTag)}]</div>`;
+            }).join('')}
+          </div>`;
+        }).join('')}
+        ${report.dayBestWindows.length ? `
+          <div class="card" style="border-color:rgba(93,211,158,0.45)">
+            <div class="green bold" style="font-size:14px;margin-bottom:5px">ამ დღის საუკეთესო საათები (08:00–20:00)</div>
+            ${report.dayBestWindows.map((w) => `<div style="font-size:12.5px">• ${esc(w.rangeLabel)} (${esc(w.planetsLabel)}) — ${w.score}/100</div>`).join('')}
+          </div>` : ''}
+        ${bestDays.length ? `<div class="gold bold" style="font-size:14.5px;margin:8px 0 6px">უახლოესი სასურველი დღეები და საათები</div>${bestDays.slice(0, 6).map((bd, i) => bestCardHtml(bd, i)).join('')}` : ''}
+      `;
+    } else {
+      modeResultsHtml = bestDays.length
+        ? bestDays.map((bd, i) => bestCardHtml(bd, i)).join('')
+        : `<div class="card"><span class="muted">მომდევნო ${state.medRange} დღეში შესაფერისი დრო ვერ მოიძებნა — სცადეთ 60 დღე.</span></div>`;
+    }
+
+    contentEl.innerHTML = `
+      <div class="page-header">
+        <div class="row">
+          <button class="icon-btn" id="btn-back">←</button>
+          <div>
+            <div class="bold" style="font-size:18px">🩺 სამედიცინო ასტროლოგია</div>
+            <div class="gold" style="font-size:11.5px">${esc(state.city.nameKa)} • Astro-Seek + ელექციური წესები</div>
+          </div>
+        </div>
+        <button class="icon-btn" id="btn-med-pdf" title="PDF ექსპორტი">📄</button>
+      </div>
+      <div class="tabs">
+        <button class="tab-btn ${state.medMode === 'check' ? 'active' : ''}" data-mm="check" style="font-size:12px">თარიღი და საათი</button>
+        <button class="tab-btn ${state.medMode === 'find' ? 'active' : ''}" data-mm="find" style="font-size:12px">საუკეთესო დროის ძიება</button>
+      </div>
+      ${state.medMode === 'check' ? `
+        <div class="card">
+          <div class="row-between" style="margin-bottom:8px">
+            <span class="gold bold" style="font-size:13.5px">თარიღი და საათი (${esc(state.city.nameKa)})</span>
+            <button class="ext-link" id="med-now" style="background:none;border:none;font-size:12px;cursor:pointer;padding:0">↺ ახლა</button>
+          </div>
+          <div class="input-row" style="margin-bottom:8px">
+            <input class="field" id="med-d" type="number" min="1" max="31" value="${md.d}" placeholder="დღე" />
+            <input class="field" id="med-m" type="number" min="1" max="12" value="${md.m}" placeholder="თვე" />
+            <input class="field" id="med-y" type="number" min="1900" max="2046" value="${md.y}" placeholder="წელი" />
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <input class="field" id="med-hr" type="number" min="0" max="23" value="${pad2(mt.h)}" placeholder="სთ" />
+            <input class="field" id="med-mn" type="number" min="0" max="59" value="${pad2(mt.min)}" placeholder="წთ" />
+          </div>
+        </div>` : `
+        <div class="card">
+          <div class="gold bold" style="font-size:13.5px;margin-bottom:6px">ძიების პერიოდი (დროის მითითების გარეშე)</div>
+          <div class="chips" style="margin-bottom:4px">
+            <button class="chip ${state.medRange === 30 ? 'active' : ''}" data-mr="30">მომდევნო 30 დღე</button>
+            <button class="chip ${state.medRange === 60 ? 'active' : ''}" data-mr="60">მომდევნო 60 დღე</button>
+          </div>
+          <div class="muted" style="font-size:12px">მონიშნეთ ერთი ან რამდენიმე პროცედურა ქვემოთ (ან ჩაწერეთ ხელით).</div>
+        </div>`}
+      <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <span class="gold bold" style="font-size:14px">სამედიცინო პროცედურები${state.medSelectedIds.length ? ` (${state.medSelectedIds.length})` : ''}</span>
+          ${(state.medSelectedIds.length || customClean) ? '<button class="coral" id="med-clear" style="background:none;border:none;font-size:12px;cursor:pointer;padding:0">გასუფთავება</button>' : ''}
+        </div>
+        <div class="chips" style="margin-bottom:8px">
+          ${MEDICAL_CATEGORIES.map((c) => `<button class="chip ${state.medCat === c.id ? 'active' : ''}" data-mc="${c.id}" style="font-size:11px;padding:4px 8px">${esc(c.labelKa)}</button>`).join('')}
+        </div>
+        <div class="grid-2" style="gap:6px;margin-bottom:8px">
+          ${filteredProcs.map((pr) => {
+            const on = selSet.has(pr.id);
+            return `<div class="clickable" data-mp="${pr.id}" style="border-radius:10px;padding:7px 9px;font-size:11.5px;line-height:1.3;background:${on ? 'rgba(242,206,130,0.2)' : 'var(--surface-elev)'};color:${on ? 'var(--gold)' : 'var(--silver)'};font-weight:${on ? '700' : '400'};border:1px solid ${on ? 'rgba(242,206,130,0.65)' : 'var(--border)'}">${on ? '✓ ' : ''}${esc(pr.nameKa)}</div>`;
+          }).join('')}
+        </div>
+        <div class="row" style="gap:6px">
+          <input class="field flex1" id="med-custom" value="${esc(state.medCustom)}" placeholder="სხვა პროცედურა (მაგ: რინოპლასტიკა, კატარაქტა...)" />
+          <button class="btn-primary" id="med-apply" style="width:auto;padding:8px 12px;font-size:12px">შეფასება</button>
+        </div>
+        <div id="med-custom-hint">${renderCustomHint(customPreview)}</div>
+      </div>
+      ${modeResultsHtml}
+      <div class="card">
+        <div class="muted" style="font-size:11.5px;line-height:1.45">⚠ სამედიცინო ასტროლოგია ტრადიციული ეზოთერული სისტემაა და არ ცვლის ექიმის კონსულტაციას. გადაუდებელ და კლინიკურ შემთხვევებში ყოველთვის იხელმძღვანელეთ ექიმის მითითებით.</div>
+        <div class="gold-dim" style="font-size:10.5px;margin-top:5px">წყაროები: mooncalendar.astro-seek.com • astro.com / skyscript.co.uk • tragos.ru</div>
+      </div>
+    `;
+
+    document.getElementById('btn-back').onclick = () => { state.calView = 'years'; render(); };
+    contentEl.querySelectorAll('[data-mm]').forEach((b) => { b.onclick = () => { state.medMode = b.dataset.mm; render(); }; });
+    contentEl.querySelectorAll('[data-mr]').forEach((b) => { b.onclick = () => { state.medRange = +b.dataset.mr; render(); }; });
+    contentEl.querySelectorAll('[data-mc]').forEach((b) => { b.onclick = () => { state.medCat = b.dataset.mc; render(); }; });
+    contentEl.querySelectorAll('[data-mp]').forEach((el) => {
+      el.onclick = () => {
+        const id = el.dataset.mp;
+        state.medSelectedIds = selSet.has(id) ? state.medSelectedIds.filter((x) => x !== id) : [...state.medSelectedIds, id];
+        render();
+      };
+    });
+    const clrBtn = document.getElementById('med-clear');
+    if (clrBtn) clrBtn.onclick = () => { state.medSelectedIds = []; state.medCustom = ''; render(); };
+    const nowBtn = document.getElementById('med-now');
+    if (nowBtn) nowBtn.onclick = () => { state.medDate = null; state.medTime = null; render(); };
+    const customInput = document.getElementById('med-custom');
+    const customHintEl = document.getElementById('med-custom-hint');
+    if (customInput) {
+      customInput.oninput = () => {
+        state.medCustom = customInput.value;
+        if (customHintEl) customHintEl.innerHTML = renderCustomHint(state.medCustom.trim() ? parseCustomProcedure(state.medCustom.trim()) : null);
+      };
+      customInput.onchange = () => { state.medCustom = customInput.value; render(); };
+    }
+    const applyBtn = document.getElementById('med-apply');
+    if (applyBtn) applyBtn.onclick = () => { if (customInput) state.medCustom = customInput.value; render(); };
+
+    const mdEl = document.getElementById('med-d');
+    if (mdEl) {
+      const mmEl = document.getElementById('med-m'), myEl = document.getElementById('med-y');
+      const mhEl = document.getElementById('med-hr'), mnEl = document.getElementById('med-mn');
+      const onD = () => {
+        const p = parseDateInputs(mdEl.value, mmEl.value, myEl.value);
+        if (p) { state.medDate = p; render(); }
+      };
+      const onT = () => {
+        const hh = Math.max(0, Math.min(23, parseInt(mhEl.value, 10) || 0));
+        const mn = Math.max(0, Math.min(59, parseInt(mnEl.value, 10) || 0));
+        state.medTime = { h: hh, min: mn };
+        render();
+      };
+      mdEl.onchange = onD; mmEl.onchange = onD; myEl.onchange = onD;
+      mhEl.onchange = onT; mnEl.onchange = onT;
+    }
+
+    contentEl.querySelectorAll('[data-medbd]').forEach((el) => {
+      el.onclick = () => {
+        const bd = bestDays[+el.dataset.medbd];
+        if (!bd) return;
+        state.medDate = { y: bd.y, m: bd.m, d: bd.d };
+        const fw = bd.windows[0];
+        if (fw) {
+          const mid = Math.max(8 * 60, Math.min(20 * 60, fw.startMin));
+          state.medTime = { h: Math.floor(mid / 60), min: mid % 60 };
+        }
+        state.medMode = 'check';
+        window.scrollTo(0, 0);
+        render();
+      };
+    });
+
+    document.getElementById('btn-med-pdf').onclick = () => {
+      openPdfExportModal(openModal, closeModal, () => {
+        const secs = [];
+        if (report) {
+          secs.push({
+            heading: `ზოგადი შეფასება (${report.d}.${report.m}.${report.y} ${pad2(report.hour)}:${pad2(report.minute)})`,
+            body: [
+              `ვერდიქტი: ${VERDICT_META[report.overallVerdict].labelKa} (${report.overallScore}/100)`,
+              `მთვარე: ${ZODIAC_KA[report.moonSignIndex]} • ${report.phaseNameKa} (${report.illuminationPercent}%)`,
+              `მოწყვლადი ორგანოები: ${report.moonOrgansKa}`,
+              `პლანეტარული საათი: ${report.planetaryHourTitleKa} — ${report.planetaryHourNoteKa}`,
+              ...(report.vocRangesKa ? [`VoC: ${report.vocRangesKa}`] : []),
+              ...(report.activeRetros.length ? [`რეტროგრადული: ${report.activeRetros.map((r) => `${r.symbol} ${r.nameKa}`).join(', ')}`] : []),
+              ...(report.eclipseWarningKa ? [`დაბნელება: ${report.eclipseWarningKa}`] : [])
+            ].join('\n')
+          });
+          if (report.procedureResults.length) {
+            secs.push({
+              heading: 'არჩეული პროცედურები',
+              body: report.procedureResults.map((pr) =>
+                `${pr.nameKa} — ${VERDICT_META[pr.verdict].labelKa} (${pr.score}/100)\n` +
+                pr.reasons.map((rs) => `• ${rs.textKa} [${rs.sourceTag}]`).join('\n')
+              ).join('\n\n')
+            });
+          }
+        }
+        if (bestDays.length) {
+          secs.push({
+            heading: 'უახლოესი სასურველი დღეები და საათები',
+            body: bestDays.slice(0, 10).map((bd) =>
+              `• ${bd.dateLabel} (${bd.weekdayKa}) — ${VERDICT_META[bd.verdict].labelKa}: ${bd.windows.map((w) => `${w.rangeLabel} (${w.planetsLabel})`).join(', ')}`
+            ).join('\n')
+          });
+        }
+        secs.push({
+          heading: 'გაფრთხილება',
+          body: 'სამედიცინო ასტროლოგია ტრადიციული ეზოთერული სისტემაა და არ ცვლის ექიმის კონსულტაციას. გადაუდებელ და კლინიკურ შემთხვევებში გადამწყვეტია ექიმის მითითება.'
+        });
+        return {
+          fileName: `medical_astrology_${md.y}_${md.m}_${md.d}.pdf`,
+          title: 'სამედიცინო ასტროლოგია',
+          subtitle: `${state.city.nameKa} • Astro-Seek + კლასიკური ელექცია + tragos.ru`,
+          sections: secs,
+          footer: 'წყაროები: mooncalendar.astro-seek.com • astro.com / skyscript.co.uk • tragos.ru'
+        };
+      });
     };
     return;
   }

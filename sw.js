@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtvaris-kalendari-v2-17';
+const CACHE_NAME = 'mtvaris-kalendari-v2-18';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const CORE_ASSETS = [
   './icons/icon-512.png',
   './js/storage.js',
   './js/engines.js',
+  './js/medical_engine.js',
   './js/pdf.js',
   './js/app.js',
   './assets/lunar_days_ka.json',

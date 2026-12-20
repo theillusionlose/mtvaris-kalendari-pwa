@@ -2,7 +2,7 @@ import { getCityOffsetHoursAt, getCityOffsetHoursAtDateTime } from './storage.js
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
-const norm360 = (x) => ((x % 360) + 360) % 360;
+export const norm360 = (x) => ((x % 360) + 360) % 360;
 
 export const MONTHS_KA = [
   'იანვარი', 'თებერვალი', 'მარტი', 'აპრილი',
@@ -53,7 +53,7 @@ export function fmtTime(min) {
 export function pad2(n) { return String(n).padStart(2, '0'); }
 
 // ==================== LUNAR ENGINE (Jean Meeus ELP-2000) ====================
-function julianDay(year, month, day, hourUtc = 0) {
+export function julianDay(year, month, day, hourUtc = 0) {
   let y = year, m = month;
   if (m <= 2) { y -= 1; m += 12; }
   const a = Math.floor(y / 100);
@@ -61,7 +61,7 @@ function julianDay(year, month, day, hourUtc = 0) {
   return Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + day + hourUtc / 24.0 + b - 1524.5;
 }
 
-function sunLongitude(jd) {
+export function sunLongitude(jd) {
   const t = (jd - 2451545.0) / 36525.0;
   const l0 = norm360(280.46646 + 36000.76983 * t + 0.0003032 * t * t);
   const m = norm360(357.52911 + 35999.05029 * t - 0.0001537 * t * t);
@@ -98,7 +98,7 @@ const DIST_TERMS = [
   [2,0,1,0,-170733],[2,-1,0,0,-204586],[0,1,-1,0,-129620],[1,0,0,0,108743]
 ];
 
-function moonPosition(jd) {
+export function moonPosition(jd) {
   const t = (jd - 2451545.0) / 36525.0;
   const t2 = t * t, t3 = t2 * t, t4 = t3 * t;
   const lp = norm360(218.3164477 + 481267.88123421 * t - 0.0015786 * t2 + t3 / 538841 - t4 / 65194000);
@@ -151,7 +151,7 @@ function elongSigned(jd) {
   return d > 180 ? d - 360 : d;
 }
 
-function phaseNameKa(angle) {
+export function phaseNameKa(angle) {
   const a = norm360(angle);
   if (a < 7 || a >= 353) return 'ახალი მთვარე';
   if (a < 83) return 'მზარდი ნამგალი';
@@ -294,8 +294,20 @@ const GARDEN_FERTILE = new Set([1, 3, 6, 7, 9, 11]);
 const GARDEN_BARREN = new Set([0, 2, 4, 10]);
 const GARDEN_BAD_D = new Set([9, 15, 29]);
 
-export function haircutRating(info) {
-  const ld = info.transitions.length ? info.transitions[info.transitions.length - 1].lunarDay : info.startLunarDay;
+// Lunar day active at nowMinutes (minutes since midnight, selected-city local time).
+// A lunar day starts at its transition time, so the last transition at or before nowMinutes wins.
+// When nowMinutes is null/omitted (a past/future day with no "now"), returns the day's starting lunar day.
+export function activeLunarDay(info, nowMinutes = null) {
+  if (nowMinutes == null) return info.startLunarDay;
+  let day = info.startLunarDay;
+  for (const t of info.transitions) {
+    if (nowMinutes >= t.minutes) day = t.lunarDay;
+  }
+  return day;
+}
+
+export function haircutRating(info, nowMinutes = null) {
+  const ld = activeLunarDay(info, nowMinutes);
   let score = 0;
   if (HAIRCUT_GOOD.has(ld)) score += 2;
   if (HAIRCUT_BAD.has(ld)) score -= 2;
@@ -305,8 +317,8 @@ export function haircutRating(info) {
   return score >= 1 ? 'good' : score <= -2 ? 'bad' : 'neutral';
 }
 
-export function gardenRating(info) {
-  const ld = info.transitions.length ? info.transitions[info.transitions.length - 1].lunarDay : info.startLunarDay;
+export function gardenRating(info, nowMinutes = null) {
+  const ld = activeLunarDay(info, nowMinutes);
   if (info.isNewMoonDay || GARDEN_BAD_D.has(ld)) return 'bad';
   if (GARDEN_FERTILE.has(info.zodiacSignIndexAtNoon)) return 'good';
   if (GARDEN_BARREN.has(info.zodiacSignIndexAtNoon)) return 'bad';
@@ -435,13 +447,13 @@ function helioXYZ(key, jd) {
   return [(cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp, (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp];
 }
 
-function geoLon(id, jd) {
+export function geoLon(id, jd) {
   if (id === 'sun') return sunLongitude(jd);
   const [ex, ey] = helioXYZ('earth', jd), [px, py] = helioXYZ(id, jd);
   return norm360(Math.atan2(py - ey, px - ex) * RAD);
 }
 
-function signedDiff(a, b) {
+export function signedDiff(a, b) {
   let d = ((a - b + 180) % 360 + 360) % 360 - 180;
   return d;
 }
@@ -1547,7 +1559,7 @@ export function findBestDays(startY, startM, startD, daysCount, goalId, avoidVoc
     if (avoidVoc && hasDaytimeVoc) continue;
     if (avoidRetroMercury && isMercuryRetro) continue;
 
-    const ld = info.transitions.length ? info.transitions[info.transitions.length - 1].lunarDay : info.startLunarDay;
+    const ld = activeLunarDay(info);
     const sign = info.zodiacSignIndexAtNoon;
     const signName = ZODIAC_KA[sign];
     const waxing = info.phaseAngleDeg >= 5 && info.phaseAngleDeg <= 175;
