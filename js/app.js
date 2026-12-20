@@ -4,7 +4,7 @@ import {
   RUNE_SYMBOLS, EASTERN_SYMBOLS, FAV_LABEL, FAV_COLOR,
   daysInMonth, formatLunarDayOrdinal, formatLunarDayShort, fmtTime, pad2,
   clearAstroCaches, computeLunarMonth, computeLunarDay,
-  haircutRating, gardenRating,
+  haircutRating, gardenRating, activeLunarDay as activeLunarDayFor,
   computePlanetarySchedule, getCurrentPlanetarySlot, computeAstroEvents,
   calcNumerology, calcCompatibility, calcDestinyWillGraph,
   calcDestinyMatrix, calcDestinyMatrixCompat, calcNatalChart, calcTransits,
@@ -55,7 +55,7 @@ const state = {
   selMonth: null,
   selDay: null,
   detailTab: 'desc', // desc | hours | astro
-  detailLunarDay: null,
+  detailOnlyDay: null, // null = show both lunar days; int = isolate that lunar day
   dayFilter: 'all', // all | haircut | garden
   expandedHour: null,
   expandedRetro: null,
@@ -63,6 +63,8 @@ const state = {
   numTab: 'personal', // personal | compat | matrix
   birth1: { y: _initBirth.y || 1990, m: _initBirth.m || 5, d: _initBirth.d || 15 },
   birth2: { y: 1992, m: 8, d: 22 },
+  activeProfileId: null,
+  partner2ProfileId: null,
   selCell: 1,
   dwGuideOpen: false,
   dmMode: 'personal', // personal | compat
@@ -134,6 +136,24 @@ function parseDateInputs(d, m, y) {
   return { y: yy, m: mm, d: dd };
 }
 
+const _initBirthStr = `${state.birth1.y}-${pad2(state.birth1.m)}-${pad2(state.birth1.d)}`;
+state.activeProfileId = Storage.getProfiles().find((p) =>
+  p.birthDate === _initBirthStr &&
+  (p.birthHour ?? 12) === state.natalTime.h &&
+  (p.birthMinute ?? 0) === state.natalTime.min &&
+  (p.birthCityId || 'tbilisi') === state.natalCityId
+)?.id || null;
+
+const isProfile1Active = (p) => {
+  if (state.activeProfileId) return p.id === state.activeProfileId;
+  return p.birthDate === `${state.birth1.y}-${pad2(state.birth1.m)}-${pad2(state.birth1.d)}`;
+};
+
+const isProfile2Active = (p) => {
+  if (state.partner2ProfileId) return p.id === state.partner2ProfileId;
+  return p.birthDate === `${state.birth2.y}-${pad2(state.birth2.m)}-${pad2(state.birth2.d)}`;
+};
+
 function persistActiveBirth() {
   const b = state.birth1;
   Storage.setActiveBirth({
@@ -149,6 +169,7 @@ function persistActiveBirth() {
 function pickProfileAsActive(p) {
   if (!p) return;
   const [y, m, d] = p.birthDate.split('-').map(Number);
+  state.activeProfileId = p.id;
   state.birth1 = { y, m, d };
   state.natalTime = { h: p.birthHour ?? 12, min: p.birthMinute ?? 0 };
   state.natalCityId = p.birthCityId || 'tbilisi';
@@ -170,10 +191,33 @@ document.getElementById('bottom-nav').addEventListener('click', (e) => {
   render();
 });
 
-// Live 30s refresh when on Calendar home or Day Detail
+// Live 30s refresh: countdown views re-render every tick; the day-detail and my-day text views
+// re-render only when the active lunar day actually flips (so typed notes and scroll are not wiped).
+let lastDetailActiveLd = null;
+let lastMyDayActiveLd = null;
+let detailOnlyDayDate = null;
+
 setInterval(() => {
-  if (state.tab === 'calendar' && (state.calView === 'years' || (state.calView === 'detail' && state.detailTab === 'hours'))) {
+  if (state.tab !== 'calendar') return;
+  if (state.calView === 'years' || (state.calView === 'detail' && state.detailTab === 'hours')) {
     render();
+    return;
+  }
+  const now = getNowInCity(state.city);
+  const nowMin = now.hour * 60 + now.minute;
+
+  if (state.calView === 'detail' && state.detailTab === 'desc') {
+    const y = state.selYear, m = state.selMonth, d = state.selDay;
+    if (!(y === now.year && m === now.month && d === now.day)) return;
+    const info = computeLunarDay(y, m, d, state.city);
+    const activeLd = activeLunarDayFor(info, nowMin);
+    if (lastDetailActiveLd != null && activeLd !== lastDetailActiveLd) render();
+  } else if (state.calView === 'myday') {
+    const dt = state.myDayDate || { y: now.year, m: now.month, d: now.day };
+    if (!(dt.y === now.year && dt.m === now.month && dt.d === now.day)) return;
+    const info = computeLunarDay(dt.y, dt.m, dt.d, state.city);
+    const activeLd = activeLunarDayFor(info, nowMin);
+    if (lastMyDayActiveLd != null && activeLd !== lastMyDayActiveLd) render();
   }
 }, 30000);
 
@@ -264,7 +308,7 @@ async function renderCalendar() {
     document.getElementById('btn-eclipses').onclick = () => { state.calView = 'eclipses'; window.scrollTo(0, 0); render(); };
     document.getElementById('btn-today').onclick = () => {
       state.selYear = now.year; state.selMonth = now.month; state.selDay = now.day;
-      state.detailTab = 'desc'; state.detailLunarDay = null; state.calView = 'detail';
+      state.detailTab = 'desc'; state.calView = 'detail';
       window.scrollTo(0, 0); render();
     };
     document.getElementById('yr-recent').onclick = () => { state.showAllYears = false; render(); };
@@ -312,8 +356,10 @@ async function renderCalendar() {
     const nowMin = now.hour * 60 + now.minute;
     const isVocActiveNow = isToday && astro.voidOfCourseIntervals.some((v) => nowMin >= v.startMin && nowMin < v.endMin);
 
-    const hc = haircutRating(dayInfo), gd = gardenRating(dayInfo);
-    const ld = dayInfo.transitions.length ? dayInfo.transitions[dayInfo.transitions.length - 1].lunarDay : dayInfo.startLunarDay;
+    const effectiveNow = isToday ? nowMin : null;
+    const ld = activeLunarDayFor(dayInfo, effectiveNow);
+    lastMyDayActiveLd = ld;
+    const hc = haircutRating(dayInfo, effectiveNow), gd = gardenRating(dayInfo, effectiveNow);
     const lunarDesc = lunarDaysArr.find((x) => x.day === ld);
 
     const cycles = calcPersonalCycles(b, targetObj);
@@ -373,13 +419,13 @@ async function renderCalendar() {
         </div>
       </div>
 
-      ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-mdpick="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+      ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip ${isProfile1Active(p) ? 'active' : ''}" data-mdpick="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
 
       <div class="card card-elev" style="border-color:rgba(242,206,130,0.45)">
         <div class="row clickable" id="btn-md-open-day">
           ${moonPhaseSvg(dayInfo.phaseAngleDeg, 48)}
           <div class="col flex1">
-            <div class="gold bold" style="font-size:16px">მთვარის ${formatLunarDayOrdinal(ld)}</div>
+            <div class="gold bold" style="font-size:16px">მთვარის ${formatLunarDayOrdinal(ld)}${isToday ? ' • ახლა' : ''}</div>
             <div style="font-size:12.5px">${dayInfo.phaseNameKa} (${dayInfo.illuminationPercent}%) • ${ZODIAC_SYMBOLS[dayInfo.zodiacSignIndexAtNoon]} ${ZODIAC_KA[dayInfo.zodiacSignIndexAtNoon]}</div>
           </div>
           <span class="gold" style="font-size:11.5px">სრულად ›</span>
@@ -700,7 +746,7 @@ async function renderCalendar() {
         <label class="row-between clickable" style="font-size:12.5px"><span>გამორიცხე რეტროგრადული მერკური (☿℞)</span><input type="checkbox" id="f-merc" ${state.finderAvoidMerc ? 'checked' : ''} /></label>
       </div>
       ${matches.length === 0 ? '<div class="card"><span class="muted">შესაფერისი დღეები არ მოიძებნა — სცადეთ 60 დღე ან ფილტრის მოხსნა.</span></div>' : matches.map((m) => {
-        const ld = m.dayInfo.transitions.length ? m.dayInfo.transitions[m.dayInfo.transitions.length - 1].lunarDay : m.dayInfo.startLunarDay;
+        const ld = activeLunarDayFor(m.dayInfo);
         return `<div class="card card-elev clickable" data-fdate="${m.y}-${m.m}-${m.d}" style="border-color:rgba(93,211,158,0.45)">
           <div class="row-between"><span class="gold bold" style="font-size:14.5px">${m.d} ${MONTHS_KA[m.m - 1]}, ${m.y} (${m.dayInfo.weekdayKa})</span><span class="green bold">★ ${m.score}</span></div>
           <div style="font-size:12.5px;margin-top:3px">მთვარის ${formatLunarDayOrdinal(ld)} • ${ZODIAC_SYMBOLS[m.dayInfo.zodiacSignIndexAtNoon]} ${ZODIAC_KA[m.dayInfo.zodiacSignIndexAtNoon]} • ${m.dayInfo.illuminationPercent}%</div>
@@ -869,7 +915,7 @@ async function renderCalendar() {
     };
     contentEl.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { state.dayFilter = b.dataset.f; render(); }; });
     contentEl.querySelectorAll('[data-day]').forEach((el) => {
-      el.onclick = () => { state.selDay = +el.dataset.day; state.detailTab = 'desc'; state.detailLunarDay = null; state.calView = 'detail'; window.scrollTo(0, 0); render(); };
+      el.onclick = () => { state.selDay = +el.dataset.day; state.detailTab = 'desc'; state.calView = 'detail'; window.scrollTo(0, 0); render(); };
     });
     return;
   }
@@ -879,22 +925,24 @@ async function renderCalendar() {
   const info = computeLunarDay(y, m, d, state.city);
   const isToday = y === now.year && m === now.month && d === now.day;
   const nowMin = now.hour * 60 + now.minute;
-
-  if (!state.detailLunarDay || !info.allLunarDays.includes(state.detailLunarDay)) {
-    state.detailLunarDay = info.transitions.length ? info.transitions[info.transitions.length - 1].lunarDay : info.startLunarDay;
-  }
+  const effectiveNow = isToday ? nowMin : null;
+  const activeLd = activeLunarDayFor(info, effectiveNow);
+  const detailDateKey = `${y}-${m}-${d}`;
+  if (detailOnlyDayDate !== detailDateKey) { detailOnlyDayDate = detailDateKey; state.detailOnlyDay = null; }
 
   let bodyHtml = '';
   if (state.detailTab === 'desc') {
+    lastDetailActiveLd = activeLd;
+    const onlyDay = (state.detailOnlyDay != null && info.allLunarDays.includes(state.detailOnlyDay)) ? state.detailOnlyDay : null;
     const lunarDays = await loadJson('lunar_days_ka.json');
-    const desc = lunarDays.find((x) => x.day === state.detailLunarDay);
-    const hc = haircutRating(info), gd = gardenRating(info);
+    const hc = haircutRating(info, effectiveNow), gd = gardenRating(info, effectiveNow);
     bodyHtml = `
       <div class="card card-elev">
         <div class="row">
           ${moonPhaseSvg(info.phaseAngleDeg, 56)}
           <div class="col flex1">
-            <div class="gold bold" style="font-size:15px">${info.phaseNameKa} • ${info.illuminationPercent}%</div>
+            <div class="gold bold" style="font-size:15px">მთვარის ${formatLunarDayOrdinal(activeLd)}${isToday ? ' • ახლა' : ''}</div>
+            <div style="font-size:13.5px;margin-top:2px">${info.phaseNameKa} • ${info.illuminationPercent}%</div>
             <div style="font-size:13.5px;margin-top:3px">ზოდიაქო: ${ZODIAC_SYMBOLS[info.zodiacSignIndexAtNoon]} ${ZODIAC_KA[info.zodiacSignIndexAtNoon]}</div>
             ${info.zodiacTransition ? `<div class="muted" style="font-size:12px">${fmtTime(info.zodiacTransition.minutes)}-დან → ${ZODIAC_SYMBOLS[info.zodiacTransition.signIndex]} ${ZODIAC_KA[info.zodiacTransition.signIndex]}</div>` : ''}
           </div>
@@ -912,28 +960,38 @@ async function renderCalendar() {
 
       ${info.allLunarDays.length > 1 ? `
         <div class="chips">
-          ${info.allLunarDays.map((ld) => `<button class="chip ${ld === state.detailLunarDay ? 'active' : ''}" data-ld="${ld}">მთვარის ${formatLunarDayOrdinal(ld)}</button>`).join('')}
+          ${info.allLunarDays.map((ld) => {
+            const isFocus = onlyDay != null ? ld === onlyDay : ld === activeLd;
+            return `<button class="chip ${isFocus ? 'active' : ''}" data-ld="${ld}" style="flex:1;justify-content:center">მთვარის ${formatLunarDayOrdinal(ld)}</button>`;
+          }).join('')}
         </div>` : ''}
 
-      ${desc ? `
-        <div class="gold bold" style="font-size:17px;margin:4px 0 8px">მთვარის ${formatLunarDayOrdinal(desc.day)} — განმარტება</div>
-        <img class="banner-img" src="./assets/img/lunar/${desc.day}.jpg" alt="მთვარის ${desc.day} დღე" loading="lazy" />
-        <div class="card">
-          ${desc.symbols ? `<div class="gold-dim bold" style="font-size:12px">სიმბოლოები</div><div style="font-size:14px;margin-bottom:8px">${esc(desc.symbols)}</div>` : ''}
-          ${desc.stones ? `<div class="gold-dim bold" style="font-size:12px">ქვები</div><div style="font-size:14px">${esc(desc.stones)}</div>` : ''}
-        </div>
-        ${desc.sections.map((s) => `
-          <div class="card">
-            <div class="gold bold" style="font-size:15.5px;margin-bottom:6px">${esc(s.title)}</div>
-            <div class="prose">${esc(s.text)}</div>
-          </div>`).join('')}
-        <div class="card">
-          <div class="gold bold" style="font-size:14.5px;margin-bottom:6px">📝 პირადი შენიშვნა ამ დღეზე</div>
-          <textarea class="field" id="dd-note" rows="2" style="width:100%;margin-bottom:8px" placeholder="ჩაწერე შენიშვნა...">${esc(Storage.getDayNote(`${y}-${pad2(m)}-${pad2(d)}`))}</textarea>
-          <div class="row-between"><span id="dd-note-st" class="green" style="font-size:12px"></span><button class="chip active" id="dd-note-save">შენახვა</button></div>
-        </div>
-        <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">განმარტება: tragos.ru/lunar-calendar • დროები: Jean Meeus (ELP-2000)</div>
-      ` : ''}
+      ${info.allLunarDays.filter((ld) => onlyDay == null || ld === onlyDay).map((ld) => {
+        const desc = lunarDays.find((x) => x.day === ld);
+        if (!desc) return '';
+        const isFocus = onlyDay != null ? ld === onlyDay : ld === activeLd;
+        const isNow = ld === activeLd && isToday;
+        return `
+          <div class="gold bold" style="font-size:17px;margin:4px 0 8px;${isFocus ? '' : 'opacity:0.78'}">მთვარის ${formatLunarDayOrdinal(desc.day)} — განმარტება${isNow ? ' <span class="green" style="font-size:12px">• ახლა</span>' : ''}</div>
+          <img class="banner-img" src="./assets/img/lunar/${desc.day}.jpg" alt="მთვარის ${desc.day} დღე" loading="lazy" />
+          <div class="card" ${isFocus ? 'style="border-color:rgba(242,206,130,0.55)"' : ''}>
+            ${desc.symbols ? `<div class="gold-dim bold" style="font-size:12px">სიმბოლოები</div><div style="font-size:14px;margin-bottom:8px">${esc(desc.symbols)}</div>` : ''}
+            ${desc.stones ? `<div class="gold-dim bold" style="font-size:12px">ქვები</div><div style="font-size:14px">${esc(desc.stones)}</div>` : ''}
+          </div>
+          ${desc.sections.map((s) => `
+            <div class="card">
+              <div class="gold bold" style="font-size:15.5px;margin-bottom:6px">${esc(s.title)}</div>
+              <div class="prose">${esc(s.text)}</div>
+            </div>`).join('')}
+        `;
+      }).join('')}
+
+      <div class="card">
+        <div class="gold bold" style="font-size:14.5px;margin-bottom:6px">📝 პირადი შენიშვნა ამ დღეზე</div>
+        <textarea class="field" id="dd-note" rows="2" style="width:100%;margin-bottom:8px" placeholder="ჩაწერე შენიშვნა...">${esc(Storage.getDayNote(`${y}-${pad2(m)}-${pad2(d)}`))}</textarea>
+        <div class="row-between"><span id="dd-note-st" class="green" style="font-size:12px"></span><button class="chip active" id="dd-note-save">შენახვა</button></div>
+      </div>
+      <div class="gold-dim" style="font-size:11.5px;margin:4px 0 8px">განმარტება: tragos.ru/lunar-calendar • დროები: Jean Meeus (ELP-2000)</div>
     `;
   } else if (state.detailTab === 'hours') {
     const sched = computePlanetarySchedule(y, m, d, state.city);
@@ -1055,9 +1113,9 @@ async function renderCalendar() {
 
   document.getElementById('btn-day-pdf').onclick = async () => {
     const lunarDays = await loadJson('lunar_days_ka.json');
-    const desc = lunarDays.find((x) => x.day === state.detailLunarDay);
+    const desc = lunarDays.find((x) => x.day === activeLd);
     const sched = computePlanetarySchedule(y, m, d, state.city);
-    const hc = haircutRating(info), gd = gardenRating(info);
+    const hc = haircutRating(info, effectiveNow), gd = gardenRating(info, effectiveNow);
     openPdfExportModal(openModal, closeModal, () => {
       const sections = [{
         heading: 'ასტრონომიული შეჯამება და განრიგი',
@@ -1098,13 +1156,13 @@ async function renderCalendar() {
     const ny = dt.getUTCFullYear();
     if (ny < 1801 || ny > 2046) return;
     state.selYear = ny; state.selMonth = dt.getUTCMonth() + 1; state.selDay = dt.getUTCDate();
-    state.detailLunarDay = null; state.expandedHour = null; state.expandedRetro = null;
+    state.expandedHour = null; state.expandedRetro = null;
     render();
   };
   document.getElementById('day-prev').onclick = () => shiftDay(-1);
   document.getElementById('day-next').onclick = () => shiftDay(1);
   contentEl.querySelectorAll('[data-dt]').forEach((b) => { b.onclick = () => { state.detailTab = b.dataset.dt; render(); }; });
-  contentEl.querySelectorAll('[data-ld]').forEach((b) => { b.onclick = () => { state.detailLunarDay = +b.dataset.ld; render(); }; });
+  contentEl.querySelectorAll('[data-ld]').forEach((b) => { b.onclick = () => { const ld = +b.dataset.ld; state.detailOnlyDay = state.detailOnlyDay === ld ? null : ld; render(); }; });
   contentEl.querySelectorAll('[data-hr]').forEach((el) => { el.onclick = () => { const i = +el.dataset.hr; state.expandedHour = state.expandedHour === i ? null : i; render(); }; });
   contentEl.querySelectorAll('[data-retro]').forEach((el) => { el.onclick = () => { const id = el.dataset.retro; state.expandedRetro = state.expandedRetro === id ? null : id; render(); }; });
   const ddSave = document.getElementById('dd-note-save');
@@ -1289,8 +1347,9 @@ async function renderNumerology() {
     <div class="chips">
       ${profiles.map((p) => {
         const isDef = p.id === defId;
+        const isSel = isProfile1Active(p);
         const [py, pm, pd] = p.birthDate.split('-');
-        return `<span class="chip ${isDef ? 'active' : ''}">
+        return `<span class="chip ${isSel ? 'active' : ''}">
           <span data-def="${p.id}">${isDef ? '★' : '☆'}</span>
           <span data-pick="${p.id}">${esc(p.name)} (${pd}.${pm}.${py})</span>
           <span data-del="${p.id}" style="opacity:0.7">✕</span>
@@ -1517,7 +1576,7 @@ async function renderNumerology() {
       <div class="muted" style="font-size:11.5px;margin:2px 0 4px">მეორე პარტნიორი (პროფილიდან):</div>
       <div class="chips">${profiles.map((p) => {
         const [py, pm, pd] = p.birthDate.split('-');
-        return `<span class="chip" data-pick2="${p.birthDate}">${esc(p.name)} (${pd}.${pm}.${py})</span>`;
+        return `<span class="chip ${isProfile2Active(p) ? 'active' : ''}" data-pick2="${p.id}">${esc(p.name)} (${pd}.${pm}.${py})</span>`;
       }).join('')}</div>` : '';
 
     const tailInner = tail
@@ -1769,10 +1828,26 @@ async function renderNumerology() {
     };
   });
   contentEl.querySelectorAll('[data-pick2]').forEach((el) => {
-    el.onclick = () => { const [y, m, d] = el.dataset.pick2.split('-').map(Number); state.birth2 = { y, m, d }; render(); };
+    el.onclick = () => {
+      const prof = profiles.find((pr) => pr.id === el.dataset.pick2);
+      if (prof) {
+        state.partner2ProfileId = prof.id;
+        const [y, m, d] = prof.birthDate.split('-').map(Number);
+        state.birth2 = { y, m, d };
+      }
+      render();
+    };
   });
   contentEl.querySelectorAll('[data-def]').forEach((el) => { el.onclick = () => { Storage.setDefaultProfile(el.dataset.def); render(); }; });
-  contentEl.querySelectorAll('[data-del]').forEach((el) => { el.onclick = () => { Storage.deleteProfile(el.dataset.del); render(); }; });
+  contentEl.querySelectorAll('[data-del]').forEach((el) => {
+    el.onclick = () => {
+      const id = el.dataset.del;
+      Storage.deleteProfile(id);
+      if (state.activeProfileId === id) state.activeProfileId = null;
+      if (state.partner2ProfileId === id) state.partner2ProfileId = null;
+      render();
+    };
+  });
   contentEl.querySelectorAll('[data-dm-mode]').forEach((b) => { b.onclick = () => { state.dmMode = b.dataset.dmMode; render(); }; });
   contentEl.querySelectorAll('[data-dm-node]').forEach((el) => {
     el.onclick = () => { state.dmSelectedNode = el.dataset.dmNode; state.dmFullArcana = false; render(); };
@@ -1795,7 +1870,8 @@ async function renderNumerology() {
       const parsed = parseDateInputs(dEl.value, mEl.value, yEl.value);
       if (parsed) {
         state[targetKey] = parsed;
-        if (targetKey === 'birth1') persistActiveBirth();
+        if (targetKey === 'birth1') { state.activeProfileId = null; persistActiveBirth(); }
+        else state.partner2ProfileId = null;
         render();
       }
     };
@@ -1956,7 +2032,7 @@ async function renderHoroscopes() {
     const active = entries[state.horoSys];
 
     body = `
-      ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-hpick="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+      ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip ${isProfile1Active(p) ? 'active' : ''}" data-hpick="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
       <div class="card">
         <div class="row-between" style="margin-bottom:8px">
           <span class="bold" style="font-size:14px">დაბადების თარიღი</span>
@@ -2001,7 +2077,7 @@ async function renderHoroscopes() {
           <div class="gold-dim" style="font-size:11.5px">${active.source}</div>
         </div>` : ''}
     `;
-  } else {
+  } else if (state.horoTopTab === 'lovecards') {
     const cards = await loadJson('lovecards_ka.json');
     const bySv = Object.fromEntries(cards.map((c) => [c.sv, c]));
     const openCardModal = (sv) => {
@@ -2121,7 +2197,7 @@ async function renderHoroscopes() {
     };
 
     const hProfilesHtml = profiles.length
-      ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-hpick="${p.id}">${esc(p.name)}</button>`).join('')}</div>`
+      ? `<div class="chips">${profiles.map((p) => `<button class="chip ${isProfile1Active(p) ? 'active' : ''}" data-hpick="${p.id}">${esc(p.name)}</button>`).join('')}</div>`
       : '';
 
     const modeChipsHtml = `
@@ -2337,7 +2413,7 @@ async function renderHoroscopes() {
       modeBody = `
         <div class="card">
           <div class="gold bold" style="font-size:14px;margin-bottom:6px">მეორე პირი — პარტნიორი</div>
-          ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip" data-p2pick="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+          ${profiles.length ? `<div class="chips">${profiles.map((p) => `<button class="chip ${isProfile2Active(p) ? 'active' : ''}" data-p2pick="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
           <div class="input-row" style="margin-bottom:8px">
             <input class="field" id="s2-d" type="number" min="1" max="31" value="${state.birth2.d}" />
             <input class="field" id="s2-m" type="number" min="1" max="12" value="${state.birth2.m}" />
@@ -2576,6 +2652,7 @@ async function renderHoroscopes() {
     b.onclick = () => {
       const prof = profiles.find((pr) => pr.id === b.dataset.p2pick);
       if (prof) {
+        state.partner2ProfileId = prof.id;
         const [py, pm, pd] = prof.birthDate.split('-').map(Number);
         state.birth2 = { y: py, m: pm, d: pd };
         state.partner2Time = { h: prof.birthHour ?? 12, min: prof.birthMinute ?? 0 };
@@ -2617,6 +2694,7 @@ async function renderHoroscopes() {
     const onT = () => {
       const hh = parseInt(ncHr.value, 10), mm = parseInt(ncMn.value, 10);
       if (!Number.isNaN(hh) && hh >= 0 && hh <= 23 && !Number.isNaN(mm) && mm >= 0 && mm <= 59) {
+        state.activeProfileId = null;
         state.natalTime = { h: hh, min: mm };
         persistActiveBirth();
         render();
@@ -2666,19 +2744,20 @@ async function renderHoroscopes() {
     document.getElementById('m-close').onclick = closeModal;
   };
   const ncCityBtn = document.getElementById('btn-nc-city');
-  if (ncCityBtn) ncCityBtn.onclick = () => openCityModalFor((cid) => { state.natalCityId = cid; persistActiveBirth(); });
+  if (ncCityBtn) ncCityBtn.onclick = () => openCityModalFor((cid) => { state.activeProfileId = null; state.natalCityId = cid; persistActiveBirth(); });
   const s2CityBtn = document.getElementById('btn-s2-city');
-  if (s2CityBtn) s2CityBtn.onclick = () => openCityModalFor((cid) => { state.partner2CityId = cid; });
+  if (s2CityBtn) s2CityBtn.onclick = () => openCityModalFor((cid) => { state.partner2ProfileId = null; state.partner2CityId = cid; });
 
   const s2d = document.getElementById('s2-d');
   if (s2d) {
     const s2m = document.getElementById('s2-m'), s2y = document.getElementById('s2-y');
     const s2h = document.getElementById('s2-hr'), s2mn = document.getElementById('s2-mn');
-    const onS2D = () => { const p = parseDateInputs(s2d.value, s2m.value, s2y.value); if (p) { state.birth2 = p; render(); } };
+    const onS2D = () => { const p = parseDateInputs(s2d.value, s2m.value, s2y.value); if (p) { state.partner2ProfileId = null; state.birth2 = p; render(); } };
     s2d.onchange = onS2D; s2m.onchange = onS2D; s2y.onchange = onS2D;
     const onS2T = () => {
       const hh = parseInt(s2h.value, 10), mm = parseInt(s2mn.value, 10);
       if (!Number.isNaN(hh) && hh >= 0 && hh <= 23 && !Number.isNaN(mm) && mm >= 0 && mm <= 59) {
+        state.partner2ProfileId = null;
         state.partner2Time = { h: hh, min: mm };
         render();
       }
@@ -2692,13 +2771,13 @@ async function renderHoroscopes() {
   const hd = document.getElementById('h-d1');
   if (hd) {
     const hm = document.getElementById('h-m1'), hy = document.getElementById('h-y1');
-    const onCh = () => { const p = parseDateInputs(hd.value, hm.value, hy.value); if (p) { state.birth1 = p; persistActiveBirth(); render(); } };
+    const onCh = () => { const p = parseDateInputs(hd.value, hm.value, hy.value); if (p) { state.activeProfileId = null; state.birth1 = p; persistActiveBirth(); render(); } };
     hd.onchange = onCh; hm.onchange = onCh; hy.onchange = onCh;
   }
   const ld = document.getElementById('l-d2');
   if (ld) {
     const lm = document.getElementById('l-m2'), ly = document.getElementById('l-y2');
-    const onCh = () => { const p = parseDateInputs(ld.value, lm.value, ly.value); if (p) { state.birth2 = p; render(); } };
+    const onCh = () => { const p = parseDateInputs(ld.value, lm.value, ly.value); if (p) { state.partner2ProfileId = null; state.birth2 = p; render(); } };
     ld.onchange = onCh; lm.onchange = onCh; ly.onchange = onCh;
   }
 }
@@ -3115,7 +3194,8 @@ function openSaveProfileModal(birth) {
   document.getElementById('m-save').onclick = () => {
     const nm = document.getElementById('m-prof-name').value.trim();
     if (nm) {
-      Storage.addProfile(nm, `${birth.y}-${pad2(birth.m)}-${pad2(birth.d)}`, state.natalTime.h, state.natalTime.min, state.natalCityId);
+      const list = Storage.addProfile(nm, `${birth.y}-${pad2(birth.m)}-${pad2(birth.d)}`, state.natalTime.h, state.natalTime.min, state.natalCityId);
+      state.activeProfileId = list[list.length - 1]?.id || null;
       persistActiveBirth();
       closeModal(); render();
     }
@@ -3207,7 +3287,13 @@ function openProfilesModal(editingId = null) {
     el.onclick = () => openProfilesModal(el.dataset.pmedit);
   });
   modalBox.querySelectorAll('[data-pmdel]').forEach((el) => {
-    el.onclick = () => { Storage.deleteProfile(el.dataset.pmdel); openProfilesModal(null); render(); };
+    el.onclick = () => {
+      const id = el.dataset.pmdel;
+      Storage.deleteProfile(id);
+      if (state.activeProfileId === id) state.activeProfileId = null;
+      if (state.partner2ProfileId === id) state.partner2ProfileId = null;
+      openProfilesModal(null); render();
+    };
   });
 }
 
