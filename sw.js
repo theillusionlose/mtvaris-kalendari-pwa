@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtvaris-kalendari-v3-0';
+const CACHE_NAME = 'mtvaris-kalendari-v3-1';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -13,6 +13,11 @@ const CORE_ASSETS = [
   './js/classical_ui.js',
   './js/medical_engine.js',
   './js/pdf.js',
+  './js/giorgi_kb.js',
+  './js/giorgi_prompt.js',
+  './js/giorgi_tools.js',
+  './js/giorgi_llm.js',
+  './js/giorgi_chat.js',
   './js/app.js',
   './assets/lunar_days_ka.json',
   './assets/planetary_hours_ka.json',
@@ -53,6 +58,12 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  try {
+    const u = new URL(event.request.url);
+    if (u.origin !== self.location.origin || u.pathname.startsWith('/api/')) return;
+  } catch {
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;

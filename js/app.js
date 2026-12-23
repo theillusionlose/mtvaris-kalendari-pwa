@@ -17,6 +17,7 @@ import {
   parseCustomProcedure, evaluateMedicalDateTime, findBestMedicalDays
 } from './medical_engine.js';
 import { openPdfExportModal } from './pdf.js';
+import { initGiorgiChat, openGiorgiChat } from './giorgi_chat.js';
 import {
   renderMercuryBadgeHtml, renderPatternsCardHtml, renderClassicalCardHtml,
   renderLunationsShadowHtml, renderForecastsTabHtml, renderExtraReturnHtml, renderCompositeDavisonHtml
@@ -305,6 +306,15 @@ async function renderCalendar() {
         ${astro.retrogradePlanets.length ? `<div class="blue" style="font-size:12px;margin-top:3px">℞ რეტროგრადული: ${astro.retrogradePlanets.map((r) => `${r.planet.symbol} ${r.planet.nameKa}`).join(', ')}</div>` : ''}
       </div>
 
+      <div class="giorgi-home-card" id="btn-giorgi-home">
+        <div class="giorgi-home-avatar">☽</div>
+        <div>
+          <div class="giorgi-home-title">ეზოტერიკოსი გიორგი • AI</div>
+          <div class="giorgi-home-sub">30 წლიანი გამოცდილება • ასტროლოგია, მატრიცა, ნუმეროლოგია • ინტერნეტი OFF/ON</div>
+        </div>
+        <div class="giorgi-home-arrow">→</div>
+      </div>
+
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
         <div class="card clickable" id="btn-myday" style="margin:0;padding:10px 8px;display:flex;align-items:center;justify-content:center;gap:6px;border-color:rgba(242,206,130,0.35)"><span style="font-size:17px">✨</span><span class="bold" style="font-size:12px">ჩემი დღე</span></div>
         <div class="card clickable" id="btn-medical" style="margin:0;padding:10px 8px;display:flex;align-items:center;justify-content:center;gap:6px;border-color:rgba(242,206,130,0.35)"><span style="font-size:17px">🩺</span><span class="bold" style="font-size:12px">სამედიცინო</span></div>
@@ -327,6 +337,7 @@ async function renderCalendar() {
     `;
 
     document.getElementById('btn-city').onclick = openCityModal;
+    document.getElementById('btn-giorgi-home').onclick = () => openGiorgiChat(null);
     document.getElementById('btn-profiles').onclick = openProfilesModal;
     document.getElementById('btn-backup').onclick = openBackupModal;
     document.getElementById('btn-myday').onclick = () => { state.calView = 'myday'; window.scrollTo(0, 0); render(); };
@@ -432,6 +443,7 @@ async function renderCalendar() {
             <div class="gold" style="font-size:11.5px">${esc(state.city.nameKa)} • დაბადება: ${pad2(b.d)}.${pad2(b.m)}.${b.y}</div>
           </div>
         </div>
+        <button class="giorgi-ask-chip" data-giorgi-ctx="myday" title="ჰკითხე გიორგის">✨</button>
         <button class="icon-btn" id="btn-myday-pdf" title="დღის სრული PDF">📄</button>
       </div>
 
@@ -852,6 +864,7 @@ async function renderCalendar() {
             <div class="gold" style="font-size:11.5px">${esc(state.city.nameKa)} • Astro-Seek + ელექციური წესები</div>
           </div>
         </div>
+        <button class="giorgi-ask-chip" data-giorgi-ctx="medical" title="ჰკითხე გიორგის">✨</button>
         <button class="icon-btn" id="btn-med-pdf" title="PDF ექსპორტი">📄</button>
       </div>
       <div class="tabs">
@@ -1407,6 +1420,7 @@ async function renderCalendar() {
         </div>
       </div>
       <div class="row">
+        <button class="giorgi-ask-chip" data-giorgi-ctx="daydetail" title="ჰკითხე გიორგის">✨</button>
         <button class="icon-btn" id="btn-day-pdf" title="PDF ექსპორტი">📄</button>
         <button class="icon-btn" id="day-prev">‹</button>
         <button class="icon-btn" id="day-next">›</button>
@@ -2069,7 +2083,7 @@ async function renderNumerology() {
   contentEl.innerHTML = `
     <div class="page-header">
       <div><h1 class="page-title">ნუმეროლოგია</h1><div class="subtitle">პითაგორა • ბედისწერის მატრიცა • შეთავსებადობა</div></div>
-      <button class="icon-btn" id="btn-num-pdf" title="PDF ექსპორტი">📄</button>
+      <div class="row"><button class="giorgi-ask-chip" data-giorgi-ctx="numerology" title="ჰკითხე გიორგის">✨</button><button class="icon-btn" id="btn-num-pdf" title="PDF ექსპორტი">📄</button></div>
     </div>
     <div class="tabs">
       <button class="tab-btn ${state.numTab === 'personal' ? 'active' : ''}" data-nt="personal">პირადი</button>
@@ -2837,7 +2851,7 @@ async function renderHoroscopes() {
   contentEl.innerHTML = `
     <div class="page-header">
       <div><h1 class="page-title">ჰოროსკოპი და ბარათები</h1><div class="subtitle">5 ჰოროსკოპი • ბედის ბარათები • ნატალური რუკა</div></div>
-      <button class="icon-btn" id="btn-horo-pdf" title="PDF ექსპორტი">📄</button>
+      <div class="row"><button class="giorgi-ask-chip" data-giorgi-ctx="horoscopes" title="ჰკითხე გიორგის">✨</button><button class="icon-btn" id="btn-horo-pdf" title="PDF ექსპორტი">📄</button></div>
     </div>
     <div class="tabs">
       <button class="tab-btn ${state.horoTopTab === 'five' ? 'active' : ''}" data-ht="five" style="font-size:12px">5 ჰოროსკოპი</button>
@@ -3309,7 +3323,7 @@ async function renderOracles() {
   }
 
   contentEl.innerHTML = `
-    <div class="page-header"><div><h1 class="page-title">ორაკულები</h1><div class="subtitle">ი-ძინი • ლენორმანი • ანგელოზები • ოშო ძენ ტარო</div><div class="gold-dim" style="font-size:11px;margin-top:2px">წყარო: tragos.ru/gadaniya (ტექსტები და ილუსტრაციები)</div></div></div>
+    <div class="page-header"><div><h1 class="page-title">ორაკულები</h1><div class="subtitle">ი-ძინი • ლენორმანი • ანგელოზები • ოშო ძენ ტარო</div><div class="gold-dim" style="font-size:11px;margin-top:2px">წყარო: tragos.ru/gadaniya (ტექსტები და ილუსტრაციები)</div></div><button class="giorgi-ask-chip" data-giorgi-ctx="oracles" title="ჰკითხე გიორგის">✨</button></div>
     <div class="chips">${decks.map(([id, lbl]) => `<button class="chip ${state.oracleDeck === id ? 'active' : ''}" data-od="${id}">${lbl}</button>`).join('')}</div>
     ${body}
   `;
@@ -3450,7 +3464,7 @@ async function renderDreams() {
   }
 
   contentEl.innerHTML = `
-    <div class="page-header"><div><h1 class="page-title">სიზმრები</h1><div class="subtitle">120 სიმბოლოს ლექსიკონი • მთვარის სიზმრების დღიური</div><div class="gold-dim" style="font-size:11px;margin-top:2px">წყარო: კლასიკური სიზმრების სიმბოლიკის ოფლაინ-კრებული (არ არის გადმოტანილი tragos.ru/sonnik-დან)</div></div></div>
+    <div class="page-header"><div><h1 class="page-title">სიზმრები</h1><div class="subtitle">120 სიმბოლოს ლექსიკონი • მთვარის სიზმრების დღიური</div><div class="gold-dim" style="font-size:11px;margin-top:2px">წყარო: კლასიკური სიზმრების სიმბოლიკის ოფლაინ-კრებული (არ არის გადმოტანილი tragos.ru/sonnik-დან)</div></div><button class="giorgi-ask-chip" data-giorgi-ctx="dreams" title="ჰკითხე გიორგის">✨</button></div>
     <div class="tabs">
       <button class="tab-btn ${state.dreamsTab === 'dict' ? 'active' : ''}" data-drt="dict">ლექსიკონი</button>
       <button class="tab-btn ${state.dreamsTab === 'journal' ? 'active' : ''}" data-drt="journal">სიზმრების დღიური</button>
@@ -3686,5 +3700,26 @@ function openBackupModal() {
     }
   };
 }
+
+initGiorgiChat({ openModal, closeModal });
+
+contentEl.addEventListener('click', (e) => {
+  const gBtn = e.target.closest('[data-giorgi-ctx]');
+  if (!gBtn) return;
+  const kind = gBtn.dataset.giorgiCtx;
+  const b = state.birth1;
+  const bStr = b ? `${b.y}-${pad2(b.m)}-${pad2(b.d)}` : '';
+  const dStr = `${state.selYear}-${pad2(state.selMonth)}-${pad2(state.selDay)}`;
+  const ctxMap = {
+    daydetail: { screenNameKa: `დღის დეტალები (${dStr})`, summaryText: `არჩეული თარიღი: ${dStr}, ქალაქი: ${state.city.nameKa}`, suggestedPrompt: `გამიანალიზე ${dStr}-ის მთვარის დღე და მისი ენერგია ჩემთვის.` },
+    myday: { screenNameKa: 'ჩემი დღე', summaryText: `აქტიური დაბადების თარიღი: ${bStr}`, suggestedPrompt: 'რა მელის დღეს ჩემი მთვარის დღისა და პირადი ციკლების მიხედვით?' },
+    medical: { screenNameKa: 'სამედიცინო ასტროლოგია', summaryText: `სამედიცინო ასტროლოგიის შემოწმება (${state.city.nameKa})`, suggestedPrompt: 'რომელი დღეებია უახლოეს პერიოდში უკეთესი სამედიცინო და სტომატოლოგიური პროცედურებისთვის?' },
+    numerology: { screenNameKa: 'ნუმეროლოგია და ბედის მატრიცა', summaryText: `დაბადება: ${bStr}`, suggestedPrompt: 'გამიანალიზე ჩემი პითაგორას კვადრატი, ბედისწერისა და ნების გრაფიკი და ბედის მატრიცა.' },
+    horoscopes: { screenNameKa: 'ჰოროსკოპი / ნატალური რუკა', summaryText: `დაბადება: ${bStr}`, suggestedPrompt: 'გამიანალიზე ჩემი ნატალური რუკა და მიმდინარე ტრანზიტები.' },
+    oracles: { screenNameKa: 'ორაკულები', summaryText: `დასტა: ${state.oracleDeck}`, suggestedPrompt: 'დამეხმარე ორაკულის პასუხის გააზრებაში.' },
+    dreams: { screenNameKa: 'სიზმრები', summaryText: 'სიზმრების განყოფილება', suggestedPrompt: 'ამიხსენი ჩემი ბოლო სიზმარი მთვარის დღის გათვალისწინებით.' }
+  };
+  openGiorgiChat(ctxMap[kind] || null);
+});
 
 render();
