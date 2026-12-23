@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtvaris-kalendari-v2-18';
+const CACHE_NAME = 'mtvaris-kalendari-v3-0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,8 @@ const CORE_ASSETS = [
   './icons/icon-512.png',
   './js/storage.js',
   './js/engines.js',
+  './js/classical_engine.js',
+  './js/classical_ui.js',
   './js/medical_engine.js',
   './js/pdf.js',
   './js/app.js',
@@ -25,6 +27,7 @@ const CORE_ASSETS = [
   './assets/horo_taro_ka.json',
   './assets/astro_seek_natal_ka.json',
   './assets/astro_seek_forecasts_ka.json',
+  './assets/astro_seek_advanced_ka.json',
   './assets/lovecards_ka.json',
   './assets/iching_ka.json',
   './assets/oracle_lenormand_ka.json',

@@ -65,14 +65,33 @@ export function getCityOffsetHoursAt(city, year, month, day) {
 
 export function getCityOffsetHoursAtDateTime(city, year, month, day, hour, minute) {
   try {
-    const refY = Math.max(1970, Math.min(2037, year));
-    const maxDay = new Date(Date.UTC(refY, month, 0)).getUTCDate();
-    const dt = new Date(Date.UTC(refY, month - 1, Math.min(day, maxDay), hour, minute));
-    const utc = new Date(dt.toLocaleString('en-US', { timeZone: 'UTC' }));
-    const loc = new Date(dt.toLocaleString('en-US', { timeZone: city.zoneId }));
-    return Math.round((loc - utc) / 60000) / 60;
+    const computeOff = (yVal) => {
+      const maxDay = new Date(Date.UTC(2000, month, 0)).getUTCDate();
+      const clampedDay = Math.min(day, yVal % 4 === 0 && month === 2 ? 29 : maxDay);
+      // 2-pass convergence so DST transitions are evaluated in LOCAL wall-clock time
+      const makeUtc = (ms) => {
+        const d = new Date(ms);
+        const utc = new Date(d.toLocaleString('en-US', { timeZone: 'UTC' }));
+        const loc = new Date(d.toLocaleString('en-US', { timeZone: city.zoneId }));
+        return Math.round((loc - utc) / 60000) / 60;
+      };
+      const base = new Date(Date.UTC(2000, month - 1, clampedDay, hour, minute));
+      base.setUTCFullYear(yVal);
+      const guessOff = makeUtc(base.getTime());
+      return makeUtc(base.getTime() - guessOff * 3600000);
+    };
+    return computeOff(year);
   } catch {
-    return getCityOffsetHours(city);
+    try {
+      const refY = Math.max(1970, Math.min(2037, year));
+      const maxDay = new Date(Date.UTC(refY, month, 0)).getUTCDate();
+      const dt = new Date(Date.UTC(refY, month - 1, Math.min(day, maxDay), hour, minute));
+      const utc = new Date(dt.toLocaleString('en-US', { timeZone: 'UTC' }));
+      const loc = new Date(dt.toLocaleString('en-US', { timeZone: city.zoneId }));
+      return Math.round((loc - utc) / 60000) / 60;
+    } catch {
+      return getCityOffsetHours(city);
+    }
   }
 }
 

@@ -61,8 +61,25 @@ export function julianDay(year, month, day, hourUtc = 0) {
   return Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + day + hourUtc / 24.0 + b - 1524.5;
 }
 
+// NASA Espenak & Meeus piecewise polynomial for Delta-T = TT - UT1 (seconds, 1800-2050)
+export function deltaTSeconds(year) {
+  if (year >= 2005) { const t = year - 2000; return 62.92 + 0.32217 * t + 0.005589 * t * t; }
+  if (year >= 1986) { const t = year - 2000; return 63.86 + 0.3345 * t - 0.060374 * t * t + 0.0017275 * t ** 3 + 0.000651814 * t ** 4 + 0.00002373599 * t ** 5; }
+  if (year >= 1961) { const t = year - 1975; return 45.45 + 1.067 * t - t * t / 260 - t ** 3 / 718; }
+  if (year >= 1941) { const t = year - 1950; return 29.07 + 0.407 * t - t * t / 233 + t ** 3 / 2547; }
+  if (year >= 1920) { const t = year - 1920; return 21.20 + 0.84493 * t - 0.076100 * t * t + 0.0020936 * t ** 3; }
+  if (year >= 1900) { const t = year - 1900; return -2.79 + 1.494119 * t - 0.0598939 * t * t + 0.0061966 * t ** 3 - 0.000197 * t ** 4; }
+  if (year >= 1860) { const t = year - 1860; return 7.62 + 0.5737 * t - 0.251754 * t * t + 0.01680668 * t ** 3 - 0.0004473624 * t ** 4 + t ** 5 / 233174; }
+  const t = year - 1800;
+  return 13.72 - 0.332447 * t + 0.0068612 * t * t + 0.0041116 * t ** 3 - 0.00037436 * t ** 4 + 0.0000121272 * t ** 5 - 0.0000001699 * t ** 6 + 0.000000000875 * t ** 7;
+}
+export function jdUtToTt(jdUt) {
+  return jdUt + deltaTSeconds(2000 + (jdUt - 2451545.0) / 365.25) / 86400;
+}
+
 export function sunLongitude(jd) {
-  const t = (jd - 2451545.0) / 36525.0;
+  const jdTT = jdUtToTt(jd);
+  const t = (jdTT - 2451545.0) / 36525.0;
   const l0 = norm360(280.46646 + 36000.76983 * t + 0.0003032 * t * t);
   const m = norm360(357.52911 + 35999.05029 * t - 0.0001537 * t * t);
   const mr = m * DEG;
@@ -99,7 +116,8 @@ const DIST_TERMS = [
 ];
 
 export function moonPosition(jd) {
-  const t = (jd - 2451545.0) / 36525.0;
+  const jdTT = jdUtToTt(jd);
+  const t = (jdTT - 2451545.0) / 36525.0;
   const t2 = t * t, t3 = t2 * t, t4 = t3 * t;
   const lp = norm360(218.3164477 + 481267.88123421 * t - 0.0015786 * t2 + t3 / 538841 - t4 / 65194000);
   const d  = norm360(297.8501921 + 445267.1114034 * t - 0.0018819 * t2 + t3 / 545868 - t4 / 113065000);
@@ -306,23 +324,68 @@ export function activeLunarDay(info, nowMinutes = null) {
   return day;
 }
 
-export function haircutRating(info, nowMinutes = null) {
+export function haircutBreakdown(info, nowMinutes = null) {
   const ld = activeLunarDay(info, nowMinutes);
+  const sign = info.zodiacSignIndexAtNoon;
+  const waxing = info.phaseAngleDeg >= 5 && info.phaseAngleDeg <= 175;
+  const phaseFactor = (info.isNewMoonDay || info.isFullMoonDay)
+    ? { labelKa: 'ფაზა', detailKa: info.isNewMoonDay ? 'ახალმთვარეობა' : 'სავსემთვარეობა', status: 'bad' }
+    : waxing
+      ? { labelKa: 'ფაზა', detailKa: 'მზარდი (სწრაფი ზრდა)', status: 'good' }
+      : { labelKa: 'ფაზა', detailKa: 'კლებადი (ნელი ზრდა)', status: 'neutral' };
+  const signFactor = HAIRCUT_GOOD_S.has(sign)
+    ? { labelKa: 'ნიშანი', detailKa: ZODIAC_KA[sign], status: 'good' }
+    : HAIRCUT_BAD_S.has(sign)
+      ? { labelKa: 'ნიშანი', detailKa: ZODIAC_KA[sign], status: 'bad' }
+      : { labelKa: 'ნიშანი', detailKa: ZODIAC_KA[sign], status: 'neutral' };
+  const lunarDayFactor = HAIRCUT_GOOD.has(ld)
+    ? { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე დღე`, status: 'good' }
+    : HAIRCUT_BAD.has(ld)
+      ? { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე დღე`, status: 'bad' }
+      : { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე დღე`, status: 'neutral' };
   let score = 0;
   if (HAIRCUT_GOOD.has(ld)) score += 2;
   if (HAIRCUT_BAD.has(ld)) score -= 2;
-  if (HAIRCUT_GOOD_S.has(info.zodiacSignIndexAtNoon)) score += 1;
-  if (HAIRCUT_BAD_S.has(info.zodiacSignIndexAtNoon)) score -= 1;
+  if (HAIRCUT_GOOD_S.has(sign)) score += 1;
+  if (HAIRCUT_BAD_S.has(sign)) score -= 1;
   if (info.isNewMoonDay || info.isFullMoonDay) score -= 1;
-  return score >= 1 ? 'good' : score <= -2 ? 'bad' : 'neutral';
+  const overall = score >= 1 ? 'good' : score <= -2 ? 'bad' : 'neutral';
+  const sts = [phaseFactor.status, signFactor.status, lunarDayFactor.status];
+  return { overall, phaseFactor, signFactor, lunarDayFactor, hasConflict: sts.includes('good') && sts.includes('bad') };
+}
+
+export function gardenBreakdown(info, nowMinutes = null) {
+  const ld = activeLunarDay(info, nowMinutes);
+  const sign = info.zodiacSignIndexAtNoon;
+  const waxing = info.phaseAngleDeg >= 5 && info.phaseAngleDeg <= 175;
+  const phaseFactor = info.isNewMoonDay
+    ? { labelKa: 'ფაზა', detailKa: 'ახალმთვარეობა (დასვენება)', status: 'bad' }
+    : info.isFullMoonDay
+      ? { labelKa: 'ფაზა', detailKa: 'სავსემთვარეობა (დასვენება)', status: 'bad' }
+      : waxing
+        ? { labelKa: 'ფაზა', detailKa: 'მზარდი (მიწისზედა)', status: 'good' }
+        : { labelKa: 'ფაზა', detailKa: 'კლებადი (ფესვოვანი)', status: 'neutral' };
+  const signFactor = GARDEN_FERTILE.has(sign)
+    ? { labelKa: 'ნიშანი', detailKa: `${ZODIAC_KA[sign]} (ნაყოფიერი)`, status: 'good' }
+    : GARDEN_BARREN.has(sign)
+      ? { labelKa: 'ნიშანი', detailKa: `${ZODIAC_KA[sign]} (მწირი)`, status: 'bad' }
+      : { labelKa: 'ნიშანი', detailKa: ZODIAC_KA[sign], status: 'neutral' };
+  const lunarDayFactor = GARDEN_BAD_D.has(ld)
+    ? { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე (კრიტიკული)`, status: 'bad' }
+    : { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე დღე`, status: 'neutral' };
+  const overall = (info.isNewMoonDay || info.isFullMoonDay || GARDEN_BAD_D.has(ld)) ? 'bad'
+    : GARDEN_FERTILE.has(sign) ? 'good'
+    : GARDEN_BARREN.has(sign) ? 'bad' : 'neutral';
+  const sts = [phaseFactor.status, signFactor.status, lunarDayFactor.status];
+  return { overall, phaseFactor, signFactor, lunarDayFactor, hasConflict: sts.includes('good') && sts.includes('bad') };
+}
+
+export function haircutRating(info, nowMinutes = null) {
+  return haircutBreakdown(info, nowMinutes).overall;
 }
 
 export function gardenRating(info, nowMinutes = null) {
-  const ld = activeLunarDay(info, nowMinutes);
-  if (info.isNewMoonDay || GARDEN_BAD_D.has(ld)) return 'bad';
-  if (GARDEN_FERTILE.has(info.zodiacSignIndexAtNoon)) return 'good';
-  if (GARDEN_BARREN.has(info.zodiacSignIndexAtNoon)) return 'bad';
-  return 'neutral';
+  return gardenBreakdown(info, nowMinutes).overall;
 }
 
 export const FAV_LABEL = { good: 'ხელსაყრელი', neutral: 'ნეიტრალური', bad: 'არასასურველი' };
@@ -367,7 +430,7 @@ function sunriseSunsetMin(y, m, d, city) {
 const scheduleCache = new Map();
 
 export function computePlanetarySchedule(y, m, d, city) {
-  const key = `${city.id}-${y}-${m}-${d}`;
+  const key = `${city.id}-${vocTraditional7 ? '7' : '10'}-${y}-${m}-${d}`;
   if (scheduleCache.has(key)) return scheduleCache.get(key);
   const [sunrise, sunset] = sunriseSunsetMin(y, m, d, city);
   const nextDt = new Date(Date.UTC(y, m - 1, d + 1));
@@ -408,10 +471,10 @@ const ELEMENTS = {
   venus:   [0.72333566, 0.00000390, 0.00677672, -0.00004107, 3.39467605, -0.00078890, 181.97909950, 58517.81538729, 131.60246718, 0.00268329, 76.67984255, -0.27769418],
   earth:   [1.00000261, 0.00000562, 0.01671123, -0.00004392, -0.00001531, -0.01294668, 100.46457166, 35999.37244981, 102.93768193, 0.32327364, 0, 0],
   mars:    [1.52371034, 0.00001847, 0.09339410, 0.00007882, 1.84969142, -0.00813131, -4.55343205, 19140.30268499, -23.94362959, 0.44441088, 49.55953891, -0.29257343],
-  jupiter: [5.20288700, -0.00011607, 0.04838624, -0.00013253, 1.30439695, -0.00183714, 34.39644051, 3034.74612775, 14.72847983, 0.21252668, 100.47390909, 0.20469106],
-  saturn:  [9.53667594, -0.00125060, 0.05386179, -0.00050991, 2.48599187, 0.00193609, 49.95424423, 1222.49362201, 92.59887831, -0.41897216, 113.66242448, -0.28867794],
-  uranus:  [19.18916464, -0.00196176, 0.04725744, -0.00004397, 0.77263783, -0.00242939, 313.23810451, 428.48202785, 170.95427630, 0.40805281, 74.01692503, 0.04240589],
-  neptune: [30.06992276, 0.00026291, 0.00859048, 0.00005105, 1.77004347, 0.00035372, -55.12002969, 218.45945325, 44.96476227, -0.32241464, 131.78422574, -0.00508664],
+  jupiter: [5.20248019, -0.00002864, 0.04853590, 0.00018026, 1.29861416, -0.00322699, 34.33479152, 3034.90371757, 14.27495244, 0.18199196, 100.29282654, 0.13024619],
+  saturn:  [9.54149883, -0.00003065, 0.05550825, -0.00032044, 2.49424102, 0.00451969, 50.07571329, 1222.11494724, 92.86136063, 0.54179478, 113.63998702, -0.25015002],
+  uranus:  [19.18797948, -0.00020455, 0.04685740, -0.00001550, 0.77298127, -0.00180155, 314.20276625, 428.49512595, 172.43404441, 0.09266985, 73.96250215, 0.05739699],
+  neptune: [30.06952752, 0.00006447, 0.00895439, 0.00000818, 1.77005520, 0.00022400, 304.22289287, 218.46515314, 46.68158724, 0.01009938, 131.78635853, -0.00606302],
   pluto:   [39.48211675, -0.00031596, 0.24882730, 0.00005170, 17.14001206, 0.00004818, 238.92903833, 145.20780515, 224.06891629, -0.04062942, 110.30393684, -0.01183482]
 };
 
@@ -432,25 +495,57 @@ const ASPECTS = [
   [180, 'ოპოზიცია'], [240, 'ტრინი'], [270, 'კვადრატი'], [300, 'სექსტილი']
 ];
 
-function helioXYZ(key, jd) {
-  const t = (jd - 2451545.0) / 36525.0;
+const TABLE_2B = {
+  jupiter: [-0.00012452, 0.06064060, -0.35635438, 38.35125000],
+  saturn:  [ 0.00025899, -0.13434469, 0.87320147, 38.35125000],
+  uranus:  [ 0.00058331, -0.97731848, 0.17689245,  7.67025000],
+  neptune: [-0.00041348,  0.68346318, -0.10162547, 7.67025000]
+};
+
+let vocTraditional7 = false;
+export function setVocTraditional7(enabled) {
+  const b = Boolean(enabled);
+  if (vocTraditional7 !== b) {
+    vocTraditional7 = b;
+    astroDayCache.clear();
+  }
+}
+export function isVocTraditional7() { return vocTraditional7; }
+
+export function helioXYZ(key, jdTT) {
+  const t = (jdTT - 2451545.0) / 36525.0;
   const el = ELEMENTS[key];
   const a = el[0] + el[1] * t, e = el[2] + el[3] * t, inc = (el[4] + el[5] * t) * DEG;
   const l = norm360(el[6] + el[7] * t), wbar = norm360(el[8] + el[9] * t), om = norm360(el[10] + el[11] * t);
   const w = (wbar - om) * DEG;
-  let m = norm360(l - wbar) * DEG;
+  let mDeg = norm360(l - wbar);
+  const p2b = TABLE_2B[key];
+  if (p2b) mDeg = norm360(mDeg + p2b[0] * t * t + p2b[1] * Math.cos(p2b[3] * t * DEG) + p2b[2] * Math.sin(p2b[3] * t * DEG));
+  let m = mDeg * DEG;
   if (m > Math.PI) m -= 2 * Math.PI;
   let E = m;
-  for (let i = 0; i < 7; i++) E -= (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
+  for (let i = 0; i < 8; i++) E -= (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
   const xp = a * (Math.cos(E) - e), yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
   const cO = Math.cos(om * DEG), sO = Math.sin(om * DEG), cw = Math.cos(w), sw = Math.sin(w), cI = Math.cos(inc), sI = Math.sin(inc);
-  return [(cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp, (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp];
+  return [
+    (cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp,
+    (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp,
+    (sw * sI) * xp + (cw * sI) * yp
+  ];
 }
 
 export function geoLon(id, jd) {
   if (id === 'sun') return sunLongitude(jd);
-  const [ex, ey] = helioXYZ('earth', jd), [px, py] = helioXYZ(id, jd);
-  return norm360(Math.atan2(py - ey, px - ex) * RAD);
+  const jdTT = jdUtToTt(jd);
+  const earth = helioXYZ('earth', jdTT);
+  const p0 = helioXYZ(id, jdTT);
+  const distAU = Math.hypot(p0[0] - earth[0], p0[1] - earth[1], p0[2] - earth[2]);
+  const p = helioXYZ(id, jdTT - distAU * 0.0057755183);
+  const lonJ2000 = Math.atan2(p[1] - earth[1], p[0] - earth[0]) * RAD;
+  const t = (jdTT - 2451545.0) / 36525.0;
+  const pA = 1.396971278 * t + 0.000308889 * t * t + 0.000000021 * t * t * t;
+  const nut = -0.00478 * Math.sin((125.04 - 1934.136 * t) * DEG);
+  return norm360(lonJ2000 + pA + nut);
 }
 
 export function signedDiff(a, b) {
@@ -510,7 +605,8 @@ export function computeAstroEvents(y, m, d, city) {
   };
   const vocForPassage = (enterJd, exitJd, signIdx) => {
     let lastJd = -1, lastP = ASTRO_PLANETS[0], lastAsp = '';
-    for (const p of ASTRO_PLANETS) {
+    const vocList = vocTraditional7 ? ASTRO_PLANETS.slice(0, 6) : ASTRO_PLANETS;
+    for (const p of vocList) {
       let j = enterJd;
       let prev = norm360(moonPosition(j).lonApp - geoLon(p.id, j));
       while (j < exitJd) {
@@ -622,15 +718,20 @@ export function calcCompatibility(d1, d2) {
   const lp1 = p1.n2 > 9 ? digitSum(p1.n2) : p1.n2, lp2 = p2.n2 > 9 ? digitSum(p2.n2) : p2.n2;
   const sameG = [[1,5,7],[2,4,8],[3,6,9]].some((g) => g.includes(lp1) && g.includes(lp2));
   const lpScore = lp1 === lp2 ? 86 : sameG ? 92 : [2,4].includes(Math.abs(lp1 - lp2)) ? 78 : 68;
+  const lpSummary = lpScore >= 88
+    ? `ბედის რიცხვები (${p1.lifePathDisplay} და ${p2.lifePathDisplay}) ერთ ჰარმონიულ ჯგუფშია — საერთო ცხოვრებისეული მიზნები.`
+    : lpScore >= 76
+      ? `კარგი ურთიერთგაგება (${p1.lifePathDisplay} და ${p2.lifePathDisplay}) — ერთმანეთისგან ბევრს სწავლობთ.`
+      : `განსხვავებული ცხოვრებისეული გზები (${p1.lifePathDisplay} და ${p2.lifePathDisplay}), რაც ზრდისა და განვითარების საინტერესო გამოცდილებას იძლევა.`;
   const dims = [
-    { titleKa: 'ბედის რიცხვების თანხვედრა', score: lpScore, summaryKa: `ბედის რიცხვები: ${p1.lifePathDisplay} და ${p2.lifePathDisplay}.` },
+    { titleKa: 'ბედის რიცხვების თანხვედრა', score: lpScore, summaryKa: lpSummary },
     { titleKa: 'ხასიათი და ნებისყოფა', score: charScore, summaryKa: charScore >= 85 ? 'ხასიათები ჰარმონიულად ავსებს ერთმანეთს.' : charScore >= 70 ? 'კარგი ბალანსია, შეთანხმებით ძლიერდება.' : 'ორივეს ძლიერი ნებისყოფა აქვს — მნიშვნელოვანია საზღვრების პატივისცემა.' },
     { titleKa: 'ენერგეტიკული ბალანსი', score: energyScore, summaryKa: energyScore >= 88 ? 'შესანიშნავი ენერგეტიკული გაცვლა.' : energyScore >= 75 ? 'სტაბილური და კომფორტული ენერგეტიკული ფონი.' : 'ორივეს სჭირდება პირადი სივრცე ძალების აღსადგენად.' },
-    { titleKa: 'ოჯახისუნარიანობა', score: famScore, summaryKa: famScore >= 85 ? 'ოჯახური ღირებულებები მაღალ დონეზეა თანხვედრაში.' : 'კარგი საფუძველია ღია კომუნიკაციით.' },
-    { titleKa: 'ტემპერამენტი', score: tempScore, summaryKa: tempScore >= 84 ? 'ემოციური რიტმი ახლოსაა — ადვილად უგებთ ერთმანეთს.' : 'განსხვავებული რიტმი ურთიერთობას მრავალფეროვნებას მატებს.' }
+    { titleKa: 'ოჯახისუნარიანობა', score: famScore, summaryKa: famScore >= 85 ? 'ოჯახური ღირებულებები და პასუხისმგებლობის გრძნობა მაღალ დონეზეა თანხვედრაში.' : famScore >= 72 ? 'კარგი საფუძველია სტაბილური ურთიერთობისთვის, საერთო წესებზე შეთანხმებით.' : 'ოჯახური ყოფის მიმართ განსხვავებული მოლოდინებია — საჭიროა ღია კომუნიკაცია.' },
+    { titleKa: 'ტემპერამენტი', score: tempScore, summaryKa: tempScore >= 84 ? 'ემოციური ტემპერამენტი და რიტმი ახლოსაა — ადვილად უგებთ ერთმანეთს.' : tempScore >= 70 ? 'ტემპერამენტში მცირე სხვაობაა, რაც ურთიერთობას მრავალფეროვნებას მატებს.' : 'განსხვავებული ემოციური ტემპია — მნიშვნელოვანია ერთმანეთის რიტმის გათვალისწინება.' }
   ];
   const overall = Math.round(dims.reduce((s, x) => s + x.score, 0) / dims.length);
-  const verdict = overall >= 85 ? 'ძალიან მაღალი შეთავსებადობა' : overall >= 75 ? 'კარგი და ჰარმონიული შეთავსებადობა' : overall >= 65 ? 'საშუალო შეთავსებადობა' : 'კონტრასტული წყვილი';
+  const verdict = overall >= 85 ? 'ძალიან მაღალი შეთავსებადობა' : overall >= 75 ? 'კარგი და ჰარმონიული შეთავსებადობა' : overall >= 65 ? 'საშუალო შეთავსებადობა — მუშაობით ძლიერდება' : 'კონტრასტული წყვილი — საჭიროებს მოთმინებას';
   return { overall, verdict, dims };
 }
 
@@ -882,23 +983,52 @@ export function calcLoveYearly(birth, today) {
   return { birthSv, dailySv, age, periods };
 }
 
+function gridSeatLabel(pos) {
+  if (pos >= 0 && pos <= 2) return `გვირგვინის ხაზი (#${pos + 1})`;
+  const g = pos - 3;
+  return `${YEAR_PLANETS[Math.floor(g / 7)][1]}ს რიგი • ${YEAR_PLANETS[g % 7][1]}ს სვეტი`;
+}
+
 export function calcLoveRelationship(b1, b2) {
   const sv1 = solarValue(b1.m, b1.d), sv2 = solarValue(b2.m, b2.d);
   if (sv1 === sv2) return { sv1, sv2, symbol: '✦', score: 88, titleKa: 'ტყუპი ბარათები (სარკისებური კავშირი)', text: 'თქვენ ერთი და იგივე დაბადების ბარათი გაქვთ — ღრმა ურთიერთგაგება და მსგავსი ხედვა გაქვთ.' };
-  const life = getSpreads()[1];
-  const p1 = Math.max(0, life.indexOf(sv1 === 0 ? 1 : sv1)), p2 = Math.max(0, life.indexOf(sv2 === 0 ? 1 : sv2));
-  const idx = (((p2 - p1) % 52) + 52) % 52 % 7;
   const defs = [
-    ['☿', 84, 'მერკურის კავშირი — გონებრივი სიახლოვე', 'საუბარი, იუმორის გრძნობა და საერთო ინტერესები ამ ურთიერთობის მთავარი ძალაა.'],
-    ['♀', 94, 'ვენერას კავშირი — სიყვარული და მიზიდულობა', 'ერთ-ერთი ყველაზე თბილი და ჰარმონიული კავშირი ბედის მატრიცაში.'],
-    ['♂', 78, 'მარსის კავშირი — ვნება და ენერგია', 'ძლიერი მიზიდულობა და დინამიკა; ენერგია საერთო მიზნებისკენ მიმართეთ.'],
-    ['♃', 92, 'იუპიტერის კავშირი — ბარაქა და მხარდაჭერა', 'კეთილგანწყობილი და იღბლიანი კავშირი, რომელიც ორივეს ზრდას უწყობს ხელს.'],
-    ['♄', 68, 'სატურნის კავშირი — კარმული გაკვეთილი', 'სერიოზული და ღრმა კავშირი, რომელიც პატივისცემით ძლიერდება და ხანგრძლივი ხდება.'],
-    ['♅', 80, 'ურანის კავშირი — თავისუფლება და მეგობრობა', 'თავისუფალი და მეგობრული კავშირი — მთავარია პირადი სივრცის პატივისცემა.'],
-    ['♆', 86, 'ნეპტუნის კავშირი — სულიერი და რომანტიკული ბმა', 'ღრმა ინტუიციური და რომანტიკული კავშირი.']
+    ['☿', 84, 'მერკურის კავშირი', 'პირდაპირი მერკურის კავშირი (1 ბიჯი): საუბარი, იუმორის გრძნობა და გონებრივი სიახლოვე მთავარი ძალაა.'],
+    ['♀', 94, 'ვენერას კავშირი', 'პირდაპირი ვენერას კავშირი (2 ბიჯი): ბუნებრივი სიმპათია, სითბო, ურთიერთზრუნვა და ესთეტიკური თანხვედრა.'],
+    ['♂', 78, 'მარსის კავშირი', 'პირდაპირი მარსის კავშირი (3 ბიჯი): ძლიერი მიზიდულობა და ვნება; ენერგია საერთო მიზნებისკენ მიმართეთ.'],
+    ['♃', 92, 'იუპიტერის კავშირი', 'პირდაპირი იუპიტერის კავშირი (4 ბიჯი): კეთილგანწყობა, მხარდაჭერა და ორივეს განვითარება.'],
+    ['♄', 68, 'სატურნის კავშირი', 'პირდაპირი სატურნის კავშირი (5 ბიჯი): სერიოზული და კარმული კავშირი, რომელიც მოთმინებასა და პასუხისმგებლობას ასწავლის.'],
+    ['♅', 80, 'ურანის კავშირი', 'პირდაპირი ურანის კავშირი (6 ბიჯი): მეგობრული და თავისუფლებაზე დაფუძნებული კავშირი.'],
+    ['♆', 86, 'ნეპტუნის კავშირი', 'პირდაპირი ნეპტუნის კავშირი (7 ბიჯი): ღრმა ინტუიციური და რომანტიკული ბმა.']
   ];
-  const [symbol, score, titleKa, text] = defs[idx];
-  return { sv1, sv2, symbol, score, titleKa, text };
+  const make = (idx, spreadLbl, dirLbl) => {
+    const [symbol, score, t, text] = defs[idx];
+    return { sv1, sv2, symbol, score, titleKa: `${t} (${spreadLbl}, ${dirLbl})`, text };
+  };
+  const c1 = sv1 === 0 ? 1 : sv1, c2 = sv2 === 0 ? 1 : sv2;
+  const spreads = getSpreads();
+  const life = spreads[1];
+  const lp1 = Math.max(0, life.indexOf(c1)), lp2 = Math.max(0, life.indexOf(c2));
+  const lFwd = (((lp2 - lp1) % 52) + 52) % 52, lBwd = (((lp1 - lp2) % 52) + 52) % 52;
+  if (lFwd >= 1 && lFwd <= 7) return make(lFwd - 1, 'ცხოვრების მატრიცა', 'A → B');
+  if (lBwd >= 1 && lBwd <= 7) return make(lBwd - 1, 'ცხოვრების მატრიცა', 'B → A');
+
+  const spirit = spreads[0];
+  const sp1 = Math.max(0, spirit.indexOf(c1)), sp2 = Math.max(0, spirit.indexOf(c2));
+  const sFwd = (((sp2 - sp1) % 52) + 52) % 52, sBwd = (((sp1 - sp2) % 52) + 52) % 52;
+  if (sFwd >= 1 && sFwd <= 7) return make(sFwd - 1, 'სულიერი მატრიცა', 'A → B');
+  if (sBwd >= 1 && sBwd <= 7) return make(sBwd - 1, 'სულიერი მატრიცა', 'B → A');
+
+  const seat1 = gridSeatLabel(lp1), seat2 = gridSeatLabel(lp2);
+  if (lp1 >= 3 && lp2 >= 3 && Math.floor((lp1 - 3) / 7) === Math.floor((lp2 - 3) / 7)) {
+    const p = YEAR_PLANETS[Math.floor((lp1 - 3) / 7)];
+    return { sv1, sv2, symbol: p[0], score: 76, titleKa: `საერთო პლანეტარული რიგი (${p[1]})`, text: `პირდაპირი 1–7 ბიჯიანი კავშირი არ ფიქსირდება, თუმცა ორივე ბარათი ცხოვრების მატრიცაში ${p[1]}ს რიგშია (A: ${seat1}; B: ${seat2}).` };
+  }
+  if (lp1 >= 3 && lp2 >= 3 && ((lp1 - 3) % 7) === ((lp2 - 3) % 7)) {
+    const p = YEAR_PLANETS[(lp1 - 3) % 7];
+    return { sv1, sv2, symbol: p[0], score: 74, titleKa: `საერთო პლანეტარული სვეტი (${p[1]})`, text: `პირდაპირი 1–7 ბიჯიანი კავშირი არ ფიქსირდება, თუმცა ორივე ბარათი ცხოვრების მატრიცაში ${p[1]}ს სვეტშია (A: ${seat1}; B: ${seat2}).` };
+  }
+  return { sv1, sv2, symbol: '◈', score: 65, titleKa: 'პირდაპირი 1–7 კავშირი არ არის (კარტოლოგიის მატრიცა)', text: `რობერტ კემპის ცხოვრებისა და სულიერ 7×7 მატრიცებში პირდაპირი 1–7 პლანეტარული ბიჯი არ ფიქსირდება. A: ${seat1} • B: ${seat2}.` };
 }
 
 // ==================== MOON PHASE SVG ====================
@@ -1090,8 +1220,9 @@ function fmtDegInSign(lonDeg) {
   return `${d}°${String(m).padStart(2, '0')}′`;
 }
 
-function trueNorthNodeLon(jd) {
-  const t = (jd - 2451545.0) / 36525.0;
+export function trueNorthNodeLon(jd) {
+  const jdTT = jdUtToTt(jd);
+  const t = (jdTT - 2451545.0) / 36525.0;
   const t2 = t * t, t3 = t2 * t, t4 = t3 * t;
   const om = norm360(125.0445479 - 1934.1362891 * t + 0.0020754 * t2 + t3 / 467441.0 - t4 / 60616000.0);
   const d = (297.8501921 + 445267.1114034 * t - 0.0018819 * t2) * DEG;
@@ -1138,12 +1269,9 @@ function natalHouseOfLon(lon, cusps) {
 }
 
 function natalDomTempId(list) {
-  const counts = { choleric: 0, sanguine: 0, phlegmatic: 0, melancholic: 0 };
+  const counts = { fire: 0, air: 0, water: 0, earth: 0 };
   for (const p of list) {
-    if (p.element === 'fire') counts.choleric++;
-    else if (p.element === 'air') counts.sanguine++;
-    else if (p.element === 'water') counts.phlegmatic++;
-    else counts.melancholic++;
+    if (counts[p.element] !== undefined) counts[p.element]++;
   }
   return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
 }
@@ -1167,29 +1295,56 @@ function jdToLocalDateTime(jd, offsetHours) {
   return { y: year, m: month, d: day, h: Math.floor(totalMin / 60), min: totalMin % 60 };
 }
 
-function meanLilithLon(jd) {
-  const t = (jd - 2451545.0) / 36525.0;
+export function meanLilithLon(jd) {
+  const jdTT = jdUtToTt(jd);
+  const t = (jdTT - 2451545.0) / 36525.0;
   const perigee = norm360(83.3532465 + 4069.0137287 * t - 0.0103200 * t * t - (t ** 3) / 80053 + (t ** 4) / 18999000);
   return norm360(perigee + 180);
 }
 
-function chironLon(jd) {
-  const [ex, ey] = helioXYZ('earth', jd);
-  const a = 13.68426761, e = 0.37976563, inc = 6.93057447 * DEG;
-  const om = 209.29612586 * DEG, w = 339.28783266 * DEG;
-  const nDegDay = 0.9856076686 / Math.pow(a, 1.5);
-  let m = norm360(216.71989660 + nDegDay * (jd - 2461200.5)) * DEG;
-  if (m > Math.PI) m -= 2 * Math.PI;
-  let E = m;
-  for (let i = 0; i < 10; i++) E -= (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
-  const xp = a * (Math.cos(E) - e), yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
-  const cO = Math.cos(om), sO = Math.sin(om), cw = Math.cos(w), sw = Math.sin(w), cI = Math.cos(inc);
-  const px = (cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp;
-  const py = (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp;
-  return norm360(Math.atan2(py - ey, px - ex) * RAD);
+// NASA JPL DE441 heliocentric J2000 (X, Y) for 2060 Chiron (1900-01-01..2051-04-19, 180d step, 308 pts)
+const CHIRON_JD0 = 2415020.5, CHIRON_STEP = 180.0;
+const CHIRON_XS = [-2.0882,-1.147,-0.196,0.7569,1.7052,2.6435,3.5672,4.4728,5.3574,6.2187,7.0548,7.8644,8.6464,9.4001,10.1249,10.8203,11.4863,12.1226,12.7292,13.3059,13.853,14.3703,14.8581,15.3163,15.7452,16.1447,16.515,16.8561,17.1683,17.4515,17.7058,17.9314,18.1284,18.2969,18.4372,18.5493,18.6336,18.6902,18.7195,18.7216,18.6968,18.6452,18.5671,18.4626,18.3318,18.1748,17.9917,17.7826,17.5475,17.2866,16.9997,16.6869,16.3482,15.9837,15.5933,15.1771,14.7351,14.2675,13.7743,13.2559,12.7124,12.1441,11.5515,10.9348,10.2947,9.6315,8.9459,8.2385,7.51,6.7612,5.9932,5.2072,4.4044,3.5865,2.7553,1.9133,1.063,0.2077,-0.6488,-1.502,-2.3465,-3.176,-3.9829,-4.7588,-5.4938,-6.1767,-6.7955,-7.3371,-7.788,-8.1353,-8.367,-8.4735,-8.4484,-8.2893,-7.9983,-7.5819,-7.0504,-6.4168,-5.6958,-4.9026,-4.0521,-3.1582,-2.2336,-1.2892,-0.3345,0.6224,1.5749,2.5176,3.4459,4.3564,5.246,6.1127,6.9545,7.7702,8.5586,9.3189,10.0504,10.7527,11.4255,12.0684,12.6815,13.2644,13.8173,14.3401,14.8327,15.2952,15.7278,16.1304,16.5031,16.8462,17.1598,17.4441,17.6994,17.926,18.1241,18.294,18.4359,18.5502,18.637,18.6966,18.7292,18.7349,18.7138,18.666,18.5918,18.491,18.3639,18.2105,18.0307,17.8247,17.5924,17.3338,17.049,16.7381,16.4012,16.0384,15.6499,15.2358,14.7964,14.332,13.8427,13.3289,12.7908,12.2287,11.6429,11.0337,10.4015,9.7466,9.0695,8.3708,7.651,6.911,6.1515,5.3736,4.5786,3.7679,2.9434,2.1072,1.262,0.4109,-0.4425,-1.2936,-2.1372,-2.9674,-3.777,-4.5579,-5.3008,-5.9951,-6.6293,-7.1908,-7.6664,-8.043,-8.3084,-8.4522,-8.4669,-8.3488,-8.0984,-7.7211,-7.2256,-6.6244,-5.9315,-5.162,-4.3309,-3.4524,-2.5393,-1.603,-0.6534,0.3013,1.2541,2.1992,3.1318,4.0482,4.9451,5.8201,6.6711,7.4966,8.2952,9.066,9.8082,10.5212,11.2045,11.8578,12.4809,13.0735,13.6356,14.1672,14.6684,15.1394,15.5803,15.9914,16.3729,16.7251,17.0482,17.3426,17.6085,17.8462,18.0557,18.2374,18.3914,18.5179,18.617,18.6889,18.7335,18.7511,18.7416,18.7052,18.6417,18.5514,18.4342,18.2903,18.1196,17.9223,17.6986,17.4487,17.1727,16.8708,16.5433,16.1902,15.8119,15.4083,14.9798,14.5264,14.0483,13.5456,13.0186,12.4673,11.8919,11.2928,10.6702,10.0243,9.3555,8.6644,7.9515,7.2175,6.4634,5.6901,4.899,4.0916,3.2698,2.4357,1.5919,0.7413,-0.1126,-0.9655,-1.8128,-2.6488,-3.4668,-4.2593,-5.0176,-5.7315,-6.3902,-6.9813,-7.4922,-7.9096,-8.2212,-8.4156,-8.4842,-8.4218,-8.227,-7.903,-7.4572,-6.9004,-6.2458,-5.508,-4.702,-3.8422,-2.942,-2.0135];
+const CHIRON_YS = [-10.0959,-10.5712,-10.9627,-11.2749,-11.5126,-11.6809,-11.7847,-11.8287,-11.8174,-11.7551,-11.6458,-11.4933,-11.301,-11.0722,-10.8096,-10.5161,-10.1941,-9.8458,-9.4734,-9.0787,-8.6637,-8.2299,-7.7789,-7.3122,-6.8312,-6.3371,-5.8313,-5.3149,-4.7891,-4.255,-3.7136,-3.1661,-2.6135,-2.0569,-1.4973,-0.9356,-0.3728,0.1903,0.7527,1.3136,1.8723,2.428,2.98,3.5276,4.07,4.6065,5.1363,5.6588,6.1732,6.6786,7.1742,7.6592,8.1327,8.5937,9.0412,9.4741,9.8912,10.2914,10.6733,11.0358,11.3773,11.6966,11.9921,12.2625,12.506,12.7211,12.9061,13.0591,13.1781,13.2611,13.3058,13.31,13.2709,13.186,13.0523,12.8669,12.6264,12.3277,11.967,11.5411,11.0464,10.4796,9.8377,9.1185,8.3205,7.4434,6.4889,5.4607,4.3652,3.2118,2.013,0.7844,-0.4562,-1.6893,-2.8956,-4.0568,-5.1566,-6.1822,-7.124,-7.9759,-8.7349,-9.4004,-9.9743,-10.4594,-10.8598,-11.1803,-11.4258,-11.6014,-11.7119,-11.7622,-11.7569,-11.7002,-11.596,-11.4481,-11.2597,-11.0342,-10.7742,-10.4826,-10.1619,-9.8142,-9.4417,-9.0465,-8.6304,-8.1951,-7.7422,-7.2734,-6.7901,-6.2938,-5.7858,-5.2674,-4.74,-4.2048,-3.6629,-3.1153,-2.5631,-2.0073,-1.4488,-0.8883,-0.3267,0.2351,0.7966,1.3568,1.9152,2.4708,3.0231,3.5713,4.1147,4.6524,5.1837,5.7077,6.2237,6.7307,7.2277,7.7138,8.1881,8.6493,9.0966,9.5288,9.9449,10.3438,10.7244,11.0855,11.426,11.7445,12.0399,12.3107,12.5555,12.7727,12.9606,13.1175,13.2414,13.3303,13.382,13.3942,13.3643,13.2896,13.1672,12.9941,12.767,12.4826,12.1375,11.7281,11.2511,10.7033,10.0815,9.3835,8.6075,7.7531,6.8212,5.8149,4.7395,3.6033,2.4176,1.1969,-0.0417,-1.2793,-2.4965,-3.6742,-4.7955,-5.8463,-6.8161,-7.6977,-8.4873,-9.1837,-9.7881,-10.3031,-10.7325,-11.0808,-11.3528,-11.5534,-11.6875,-11.7597,-11.7747,-11.7367,-11.6496,-11.5173,-11.3431,-11.1303,-10.882,-10.6008,-10.2893,-9.95,-9.5851,-9.1968,-8.7871,-8.3577,-7.9107,-7.4476,-6.9701,-6.4795,-5.9773,-5.4647,-4.9429,-4.413,-3.876,-3.3329,-2.7845,-2.2319,-1.6757,-1.1169,-0.5563,0.0054,0.5674,1.129,1.6892,2.2473,2.8026,3.3541,3.901,4.4424,4.9774,5.5051,6.0246,6.535,7.0353,7.5247,8.0023,8.4672,8.9186,9.3554,9.7767,10.1815,10.5688,10.9376,11.2865,11.6145,11.9203,12.2023,12.4592,12.6894,12.8911,13.0626,13.2018,13.3066,13.3747,13.4038,13.3913,13.3344,13.2305,13.0766,12.8696,12.6063,12.2836,11.8982,11.4467,10.9259,10.3328,9.665,8.9203,8.0979,7.1981,6.2229,5.1768,4.0666,2.9024,1.6972,0.467,-0.7704,-1.9955,-3.1894,-4.3343,-5.4149,-6.4192,-7.3386,-8.1677,-8.9042,-9.5483,-10.1018];
+function chironCatmull(arr, jd) {
+  const u = (jd - CHIRON_JD0) / CHIRON_STEP;
+  const i = Math.floor(u), t = u - i, n = arr.length;
+  const cl = (k) => arr[Math.max(0, Math.min(n - 1, k))];
+  const p0 = cl(i - 1), p1 = cl(i), p2 = cl(i + 1), p3 = cl(i + 2);
+  return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
 }
 
-function natalBodyLonAt(id, atJd) {
+export function chironLon(jd) {
+  const jdTT = jdUtToTt(jd);
+  const earth = helioXYZ('earth', jdTT);
+  let px, py;
+  if (jdTT >= CHIRON_JD0 && jdTT <= CHIRON_JD0 + CHIRON_STEP * (CHIRON_XS.length - 1)) {
+    const cx0 = chironCatmull(CHIRON_XS, jdTT), cy0 = chironCatmull(CHIRON_YS, jdTT);
+    const dist = Math.hypot(cx0 - earth[0], cy0 - earth[1]);
+    const jdLT = jdTT - dist * 0.0057755183;
+    px = chironCatmull(CHIRON_XS, jdLT);
+    py = chironCatmull(CHIRON_YS, jdLT);
+  } else {
+    const a = 13.68426761, e = 0.37976563, inc = 6.93057447 * DEG;
+    const om = 209.29612586 * DEG, w = 339.28783266 * DEG;
+    const nDegDay = 0.9856076686 / Math.pow(a, 1.5);
+    let m = norm360(216.71989660 + nDegDay * (jdTT - 2461200.5)) * DEG;
+    if (m > Math.PI) m -= 2 * Math.PI;
+    let E = m;
+    for (let i = 0; i < 10; i++) E -= (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
+    const xp = a * (Math.cos(E) - e), yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+    const cO = Math.cos(om), sO = Math.sin(om), cw = Math.cos(w), sw = Math.sin(w), cI = Math.cos(inc);
+    px = (cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp;
+    py = (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp;
+  }
+  const lonJ2000 = Math.atan2(py - earth[1], px - earth[0]) * RAD;
+  const t = (jdTT - 2451545.0) / 36525.0;
+  const pA = 1.396971278 * t + 0.000308889 * t * t + 0.000000021 * t * t * t;
+  const nut = -0.00478 * Math.sin((125.04 - 1934.136 * t) * DEG);
+  return norm360(lonJ2000 + pA + nut);
+}
+
+export function natalBodyLonAt(id, atJd) {
   if (id === 'sun') return sunLongitude(atJd);
   if (id === 'moon') return moonPosition(atJd).lonApp;
   if (id === 'northNode') return trueNorthNodeLon(atJd);
@@ -1249,13 +1404,13 @@ export function calcNatalChart(y, m, d, hour, minute, city, tzOverride = null, h
   const bodyDefs = [
     ['sun', '☉', 'მზე'], ['moon', '☽', 'მთვარე'], ['mercury', '☿', 'მერკური'], ['venus', '♀', 'ვენერა'],
     ['mars', '♂', 'მარსი'], ['jupiter', '♃', 'იუპიტერი'], ['saturn', '♄', 'სატურნი'], ['uranus', '♅', 'ურანი'],
-    ['neptune', '♆', 'ნეპტუნი'], ['pluto', '♇', 'პლუტონი'], ['northNode', '☊', 'ჩრდ. კვანძი'], ['southNode', '☋', 'სამხრ. კვანძი'],
-    ['lilith', '⚸', 'ლილითი'], ['chiron', '⚷', 'ქირონი'], ['fortune', '⊗', 'ფორტუნა']
+    ['neptune', '♆', 'ნეპტუნი'], ['pluto', '♇', 'პლუტონი'], ['northNode', '☊', 'ჩრდ. კვანძი (ჭეშმ.)'], ['southNode', '☋', 'სამხრ. კვანძი (ჭეშმ.)'],
+    ['lilith', '⚸', 'ლილითი (საშ.)'], ['chiron', '⚷', 'ქირონი'], ['fortune', '⊗', 'ფორტუნა']
   ];
 
   const planets = bodyDefs.map(([id, symbol, nameKa]) => {
     const lonDeg = id === 'fortune' ? fortuneLon : natalBodyLonAt(id, jd);
-    const retro = id === 'northNode' || id === 'southNode' ? true
+    const retro = id === 'northNode' || id === 'southNode' ? signedDiff(trueNorthNodeLon(jd + 0.25), trueNorthNodeLon(jd - 0.25)) < 0
       : id === 'sun' || id === 'moon' || id === 'lilith' || id === 'fortune' ? false
       : id === 'chiron' ? signedDiff(chironLon(jd + 0.5), chironLon(jd - 0.5)) < 0
       : signedDiff(geoLon(id, jd + 0.5), geoLon(id, jd - 0.5)) < 0;
@@ -1424,7 +1579,9 @@ export function calcSolarReturn(natal, targetYear, city) {
 }
 
 export function calcSynastry(p1, p2) {
-  const s1 = p1.planets.slice(0, 7), s2 = p2.planets.slice(0, 7);
+  const s1 = p1.planets.slice(0, 7).slice(), s2 = p2.planets.slice(0, 7).slice();
+  if (!p1.unknownTime) s1.push({ id: 'ascendant', symbol: 'ASC', nameKa: 'ასცენდენტი', lonDeg: p1.ascLonDeg });
+  if (!p2.unknownTime) s2.push({ id: 'ascendant', symbol: 'ASC', nameKa: 'ასცენდენტი', lonDeg: p2.ascLonDeg });
   const aspects = [];
   for (const a of s1) {
     for (const b of s2) {
@@ -1671,7 +1828,7 @@ export function calcEclipses(year, city, natal = null) {
 
 export function calcMonthlyTransits(natal, year, month, city) {
   const days = daysInMonth(year, month);
-  const best = new Map();
+  const byPair = new Map();
   const natalTargets = natal.planets.slice(0, 10);
   const slowBodies = [
     ['sun', '☉', 'მზე'], ['mercury', '☿', 'მერკური'], ['venus', '♀', 'ვენერა'],
@@ -1688,7 +1845,7 @@ export function calcMonthlyTransits(natal, year, month, city) {
         for (const aDef of NATAL_ASPECT_DEFS) {
           const orb = Math.abs(diff - aDef.angle);
           if (orb <= 1.25) {
-            const key = `${tid}_${aDef.keySlug}_${np.id}_${Math.floor(dNum / 10)}`;
+            const key = `${tid}_${aDef.keySlug}_${np.id}`;
             const om = Math.floor(orb), oMin = Math.min(59, Math.round((orb - om) * 60));
             const hit = {
               y: year, m: month, d: dNum,
@@ -1699,13 +1856,28 @@ export function calcMonthlyTransits(natal, year, month, city) {
                 isApplying: false, lookupKey: natalAspectLookupKey(tid, aDef.keySlug, np.id)
               }
             };
-            const prev = best.get(key);
-            if (!prev || orb < prev.aspect.orbDeg) best.set(key, hit);
+            if (!byPair.has(key)) byPair.set(key, []);
+            byPair.get(key).push(hit);
             break;
           }
         }
       }
     }
   }
-  return [...best.values()].sort((a, b) => (a.d - b.d) || (a.aspect.orbDeg - b.aspect.orbDeg));
+  const merged = [];
+  for (const list of byPair.values()) {
+    list.sort((a, b) => a.d - b.d);
+    let bestHit = list[0], lastD = list[0].d;
+    for (let i = 1; i < list.length; i++) {
+      const cur = list[i];
+      if (cur.d - lastD <= 5) {
+        if (cur.aspect.orbDeg < bestHit.aspect.orbDeg) bestHit = cur;
+        lastD = cur.d;
+      } else {
+        merged.push(bestHit); bestHit = cur; lastD = cur.d;
+      }
+    }
+    merged.push(bestHit);
+  }
+  return merged.sort((a, b) => (a.d - b.d) || (a.aspect.orbDeg - b.aspect.orbDeg));
 }

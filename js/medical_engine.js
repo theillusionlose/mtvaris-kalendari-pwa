@@ -216,9 +216,14 @@ function computeSnapshot(y, m, d, hour, minute, city, astro, sched) {
     }
   }
 
-  const slot = sched.slots.find((s) =>
-    (nowMin >= s.startMin && nowMin < s.endMin) || ((nowMin + 1440) >= s.startMin && (nowMin + 1440) < s.endMin)
-  ) || (nowMin < sched.sunrise ? sched.slots[23] : sched.slots[0]);
+  let slot;
+  if (nowMin < sched.sunrise) {
+    const prevDt = new Date(Date.UTC(y, m - 1, d - 1));
+    const prevSched = computePlanetarySchedule(prevDt.getUTCFullYear(), prevDt.getUTCMonth() + 1, prevDt.getUTCDate(), city);
+    slot = prevSched.slots.find((s) => (nowMin + 1440) >= s.startMin && (nowMin + 1440) < s.endMin) || prevSched.slots[prevSched.slots.length - 1];
+  } else {
+    slot = sched.slots.find((s) => nowMin >= s.startMin && nowMin < s.endMin) || sched.slots[0];
+  }
 
   return {
     jd, moonSign, phaseAngle, illumPct, isWaxing, isWaning, isFullZone, isNewZone,
@@ -424,6 +429,16 @@ export function evaluateMedicalDateTime(y, m, d, hour, minute, city, selectedIds
   const sched = computePlanetarySchedule(y, m, d, city);
   const dayInfo = computeLunarDay(y, m, d, city);
   const snap = computeSnapshot(y, m, d, hour, minute, city, astro, sched);
+  const generalReasons = [
+    { positive: null, textKa: `მთვარე ${ZODIAC_KA[snap.moonSign]}-ში — მოწყვლადი ზონა: ${SIGN_ORGANS_KA[snap.moonSign]}.`, sourceTag: SRC_ASTROSEEK },
+    snap.isFullZone ? { positive: false, textKa: 'სავსემთვარეობის ზონა — მოერიდეთ გეგმურ ოპერაციებს.', sourceTag: SRC_ASTROSEEK }
+      : snap.isWaning ? { positive: true, textKa: 'კლებადი მთვარე — ხელსაყრელია ოპერაციებისა და ამოკვეთისთვის.', sourceTag: SRC_ASTROSEEK }
+      : snap.isNewZone ? { positive: false, textKa: 'ახალმთვარეობის ზონა — ენერგიის მინიმუმი.', sourceTag: SRC_CLASSICAL }
+      : { positive: null, textKa: 'მზარდი მთვარე — სასურველია კვება/აღდგენა; სიფრთხილე ქირურგიასთან.', sourceTag: SRC_ASTROSEEK }
+  ];
+  if (snap.eclipseWarningKa) generalReasons.push({ positive: false, textKa: `დაბნელების ფანჯარა: ${snap.eclipseWarningKa}.`, sourceTag: SRC_CLASSICAL });
+  if (snap.isVocNow) generalReasons.push({ positive: false, textKa: 'ამ საათზე მთვარე კურსის გარეშეა (VoC).', sourceTag: SRC_CLASSICAL });
+
   const procedureResults = evaluateTargetSet(selectedIds, customText, snap);
 
   let overallScore, overallVerdict;
@@ -446,6 +461,7 @@ export function evaluateMedicalDateTime(y, m, d, hour, minute, city, selectedIds
   const moonAspectsKa = snap.hits.map((h) => `${h.symbol} ${h.planetNameKa} (${h.nameKa} ${h.orb.toFixed(1)}°)`);
   const { windows } = computeDayWindows(y, m, d, city, selectedIds, customText, astro, sched);
 
+  const fmtSlotMin = (m) => fmtTime(((m % 1440) + 1440) % 1440);
   return {
     y, m, d, hour, minute,
     moonSignIndex: snap.moonSign,
@@ -462,10 +478,11 @@ export function evaluateMedicalDateTime(y, m, d, hour, minute, city, selectedIds
     activeRetros: snap.astroRetroObjects,
     eclipseWarningKa: snap.eclipseWarningKa,
     moonAspectsKa,
-    planetaryHourTitleKa: `${snap.slot.planet.symbol} ${snap.slot.planet.hourTitleKa} (${fmtTime(snap.slot.startMin)}–${fmtTime(snap.slot.endMin)})`,
+    planetaryHourTitleKa: `${snap.slot.planet.symbol} ${snap.slot.planet.hourTitleKa} (${fmtSlotMin(snap.slot.startMin)}–${fmtSlotMin(snap.slot.endMin)})`,
     planetaryHourNoteKa: buildHourNote(snap.slot.planet.id),
     overallVerdict,
     overallScore,
+    generalReasons,
     procedureResults,
     dayBestWindows: windows
   };
