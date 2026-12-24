@@ -324,12 +324,45 @@ export function activeLunarDay(info, nowMinutes = null) {
   return day;
 }
 
-export function haircutBreakdown(info, nowMinutes = null) {
-  const ld = activeLunarDay(info, nowMinutes);
+export function lunarInfoForSelectedDay(info, selectedLunarDay, city) {
+  let startMin = 0;
+  let endMin = 1440;
+  if (selectedLunarDay === info.startLunarDay) {
+    startMin = 0;
+    endMin = info.transitions.length ? info.transitions[0].minutes : 1440;
+  } else {
+    const idx = info.transitions.findIndex((t) => t.lunarDay === selectedLunarDay);
+    if (idx < 0) return info;
+    startMin = info.transitions[idx].minutes;
+    endMin = idx + 1 < info.transitions.length ? info.transitions[idx + 1].minutes : 1440;
+  }
+  const midHourLocal = ((startMin + endMin) / 2) / 60;
+  const off = getCityOffsetHoursAt(city, info.year, info.month, info.day);
+  const jdMid = julianDay(info.year, info.month, info.day, midHourLocal - off);
+  const moonPos = moonPosition(jdMid);
+  const sunLon = sunLongitude(jdMid);
+  const phaseAngleDeg = norm360(moonPos.lonApp - sunLon);
+  const illuminationPercent = Math.max(0, Math.min(100, Math.round((1 - Math.cos(phaseAngleDeg * DEG)) * 50)));
+  const zodiacSignIndexAtNoon = Math.floor(moonPos.lonApp / 30) % 12;
+  return {
+    ...info,
+    zodiacSignIndexAtNoon,
+    illuminationPercent,
+    phaseAngleDeg,
+    phaseNameKa: phaseNameKa(phaseAngleDeg),
+    isNewMoonDay: selectedLunarDay === 1 || phaseAngleDeg < 7 || phaseAngleDeg > 353,
+    isFullMoonDay: Math.abs(phaseAngleDeg - 180) < 7
+  };
+}
+
+export function haircutBreakdown(info, nowMinutes = null, overrideLunarDay = null) {
+  const ld = overrideLunarDay != null ? overrideLunarDay : activeLunarDay(info, nowMinutes);
   const sign = info.zodiacSignIndexAtNoon;
+  const isNew = ld === 1 || info.phaseAngleDeg < 7 || info.phaseAngleDeg > 353;
+  const isFull = Math.abs(info.phaseAngleDeg - 180) < 7;
   const waxing = info.phaseAngleDeg >= 5 && info.phaseAngleDeg <= 175;
-  const phaseFactor = (info.isNewMoonDay || info.isFullMoonDay)
-    ? { labelKa: 'ფაზა', detailKa: info.isNewMoonDay ? 'ახალმთვარეობა' : 'სავსემთვარეობა', status: 'bad' }
+  const phaseFactor = (isNew || isFull)
+    ? { labelKa: 'ფაზა', detailKa: isNew ? 'ახალმთვარეობა' : 'სავსემთვარეობა', status: 'bad' }
     : waxing
       ? { labelKa: 'ფაზა', detailKa: 'მზარდი (სწრაფი ზრდა)', status: 'good' }
       : { labelKa: 'ფაზა', detailKa: 'კლებადი (ნელი ზრდა)', status: 'neutral' };
@@ -348,19 +381,21 @@ export function haircutBreakdown(info, nowMinutes = null) {
   if (HAIRCUT_BAD.has(ld)) score -= 2;
   if (HAIRCUT_GOOD_S.has(sign)) score += 1;
   if (HAIRCUT_BAD_S.has(sign)) score -= 1;
-  if (info.isNewMoonDay || info.isFullMoonDay) score -= 1;
+  if (isNew || isFull) score -= 1;
   const overall = score >= 1 ? 'good' : score <= -2 ? 'bad' : 'neutral';
   const sts = [phaseFactor.status, signFactor.status, lunarDayFactor.status];
   return { overall, phaseFactor, signFactor, lunarDayFactor, hasConflict: sts.includes('good') && sts.includes('bad') };
 }
 
-export function gardenBreakdown(info, nowMinutes = null) {
-  const ld = activeLunarDay(info, nowMinutes);
+export function gardenBreakdown(info, nowMinutes = null, overrideLunarDay = null) {
+  const ld = overrideLunarDay != null ? overrideLunarDay : activeLunarDay(info, nowMinutes);
   const sign = info.zodiacSignIndexAtNoon;
+  const isNew = ld === 1 || info.phaseAngleDeg < 7 || info.phaseAngleDeg > 353;
+  const isFull = Math.abs(info.phaseAngleDeg - 180) < 7;
   const waxing = info.phaseAngleDeg >= 5 && info.phaseAngleDeg <= 175;
-  const phaseFactor = info.isNewMoonDay
+  const phaseFactor = isNew
     ? { labelKa: 'ფაზა', detailKa: 'ახალმთვარეობა (დასვენება)', status: 'bad' }
-    : info.isFullMoonDay
+    : isFull
       ? { labelKa: 'ფაზა', detailKa: 'სავსემთვარეობა (დასვენება)', status: 'bad' }
       : waxing
         ? { labelKa: 'ფაზა', detailKa: 'მზარდი (მიწისზედა)', status: 'good' }
@@ -373,7 +408,7 @@ export function gardenBreakdown(info, nowMinutes = null) {
   const lunarDayFactor = GARDEN_BAD_D.has(ld)
     ? { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე (კრიტიკული)`, status: 'bad' }
     : { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე დღე`, status: 'neutral' };
-  const overall = (info.isNewMoonDay || info.isFullMoonDay || GARDEN_BAD_D.has(ld)) ? 'bad'
+  const overall = (isNew || isFull || GARDEN_BAD_D.has(ld)) ? 'bad'
     : GARDEN_FERTILE.has(sign) ? 'good'
     : GARDEN_BARREN.has(sign) ? 'bad' : 'neutral';
   const sts = [phaseFactor.status, signFactor.status, lunarDayFactor.status];

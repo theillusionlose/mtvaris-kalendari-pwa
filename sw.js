@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtvaris-kalendari-v3-1';
+const CACHE_NAME = 'mtvaris-kalendari-v3-2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -13,11 +13,6 @@ const CORE_ASSETS = [
   './js/classical_ui.js',
   './js/medical_engine.js',
   './js/pdf.js',
-  './js/giorgi_kb.js',
-  './js/giorgi_prompt.js',
-  './js/giorgi_tools.js',
-  './js/giorgi_llm.js',
-  './js/giorgi_chat.js',
   './js/app.js',
   './assets/lunar_days_ka.json',
   './assets/planetary_hours_ka.json',
