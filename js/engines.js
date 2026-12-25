@@ -371,11 +371,12 @@ export function haircutBreakdown(info, nowMinutes = null, overrideLunarDay = nul
     : HAIRCUT_BAD_S.has(sign)
       ? { labelKa: 'ნიშანი', detailKa: ZODIAC_KA[sign], status: 'bad' }
       : { labelKa: 'ნიშანი', detailKa: ZODIAC_KA[sign], status: 'neutral' };
+  const dayOrd = formatLunarDayOrdinal(ld);
   const lunarDayFactor = HAIRCUT_GOOD.has(ld)
-    ? { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე დღე`, status: 'good' }
+    ? { labelKa: 'მთვ. დღე', detailKa: `${dayOrd} დღე`, status: 'good' }
     : HAIRCUT_BAD.has(ld)
-      ? { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე დღე`, status: 'bad' }
-      : { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე დღე`, status: 'neutral' };
+      ? { labelKa: 'მთვ. დღე', detailKa: `${dayOrd} დღე`, status: 'bad' }
+      : { labelKa: 'მთვ. დღე', detailKa: `${dayOrd} დღე`, status: 'neutral' };
   let score = 0;
   if (HAIRCUT_GOOD.has(ld)) score += 2;
   if (HAIRCUT_BAD.has(ld)) score -= 2;
@@ -405,9 +406,10 @@ export function gardenBreakdown(info, nowMinutes = null, overrideLunarDay = null
     : GARDEN_BARREN.has(sign)
       ? { labelKa: 'ნიშანი', detailKa: `${ZODIAC_KA[sign]} (მწირი)`, status: 'bad' }
       : { labelKa: 'ნიშანი', detailKa: ZODIAC_KA[sign], status: 'neutral' };
+  const dayOrd = formatLunarDayOrdinal(ld);
   const lunarDayFactor = GARDEN_BAD_D.has(ld)
-    ? { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე (კრიტიკული)`, status: 'bad' }
-    : { labelKa: 'მთვ. დღე', detailKa: `${ld}-ე დღე`, status: 'neutral' };
+    ? { labelKa: 'მთვ. დღე', detailKa: `${dayOrd} (კრიტიკული)`, status: 'bad' }
+    : { labelKa: 'მთვ. დღე', detailKa: `${dayOrd} დღე`, status: 'neutral' };
   const overall = (isNew || isFull || GARDEN_BAD_D.has(ld)) ? 'bad'
     : GARDEN_FERTILE.has(sign) ? 'good'
     : GARDEN_BARREN.has(sign) ? 'bad' : 'neutral';
@@ -465,13 +467,17 @@ function sunriseSunsetMin(y, m, d, city) {
 const scheduleCache = new Map();
 
 export function computePlanetarySchedule(y, m, d, city) {
-  const key = `${city.id}-${vocTraditional7 ? '7' : '10'}-${y}-${m}-${d}`;
+  const key = `${city.id}-${y}-${m}-${d}`;
   if (scheduleCache.has(key)) return scheduleCache.get(key);
   const [sunrise, sunset] = sunriseSunsetMin(y, m, d, city);
   const nextDt = new Date(Date.UTC(y, m - 1, d + 1));
-  const [nextRise] = sunriseSunsetMin(nextDt.getUTCFullYear(), nextDt.getUTCMonth() + 1, nextDt.getUTCDate(), city);
-  const dayH = (sunset - sunrise) / 12;
-  const nightH = (nextRise + 1440 - sunset) / 12;
+  const ny = nextDt.getUTCFullYear(), nm = nextDt.getUTCMonth() + 1, nd = nextDt.getUTCDate();
+  const [nextRise] = sunriseSunsetMin(ny, nm, nd, city);
+  const todayOff = getCityOffsetHoursAt(city, y, m, d);
+  const nextOff = getCityOffsetHoursAt(city, ny, nm, nd);
+  const dstAdjMin = Math.round((todayOff - nextOff) * 60);
+  const dayH = Math.max(12, sunset - sunrise) / 12;
+  const nightH = Math.max(12, nextRise + 1440 + dstAdjMin - sunset) / 12;
   const rulerId = RULER_BY_ISO_DOW[isoDayOfWeek(y, m, d)];
   const startIdx = CHALDEAN_PLANETS.findIndex((p) => p.id === rulerId);
   const slots = [];
@@ -591,10 +597,14 @@ export function signedDiff(a, b) {
 const astroDayCache = new Map();
 
 export function computeAstroEvents(y, m, d, city) {
-  const key = `${city.id}-${y}-${m}-${d}`;
+  const key = `${city.id}-${vocTraditional7 ? '7' : '10'}-${y}-${m}-${d}`;
   if (astroDayCache.has(key)) return astroDayCache.get(key);
-  const tz = getCityOffsetHoursAt(city, y, m, d);
-  const jd0 = julianDay(y, m, d, -tz), jd1 = jd0 + 1, jdNoon = jd0 + 0.5;
+  const nextDt = new Date(Date.UTC(y, m - 1, d + 1));
+  const ny = nextDt.getUTCFullYear(), nm = nextDt.getUTCMonth() + 1, nd = nextDt.getUTCDate();
+  const tz0 = getCityOffsetHoursAtDateTime(city, y, m, d, 0, 0);
+  const tzNext = getCityOffsetHoursAtDateTime(city, ny, nm, nd, 0, 0);
+  const tzNoon = getCityOffsetHoursAtDateTime(city, y, m, d, 12, 0);
+  const jd0 = julianDay(y, m, d, -tz0), jd1 = julianDay(ny, nm, nd, -tzNext), jdNoon = julianDay(y, m, d, 12 - tzNoon);
 
   const retrogradePlanets = [];
   for (const p of ASTRO_PLANETS.slice(1)) {
@@ -1251,7 +1261,9 @@ function fmtDegInSign(lonDeg) {
   let m = Math.floor(mFrac);
   let s = Math.round((mFrac - m) * 60);
   if (s >= 60) { s -= 60; m += 1; }
-  if (m >= 60) { m -= 60; d = Math.min(29, d + 1); }
+  if (m >= 60) {
+    if (d >= 29) { d = 29; m = 59; } else { m -= 60; d += 1; }
+  }
   return `${d}°${String(m).padStart(2, '0')}′`;
 }
 
@@ -1744,6 +1756,7 @@ export function findBestDays(startY, startM, startD, daysCount, goalId, avoidVoc
   for (let i = 0; i < daysCount; i++) {
     const dt = new Date(startUtc + i * 86400000);
     const y = dt.getUTCFullYear(), m = dt.getUTCMonth() + 1, d = dt.getUTCDate();
+    if (y > MAX_YEAR) break;
     const info = computeLunarDay(y, m, d, city);
     const astro = computeAstroEvents(y, m, d, city);
     const hasDaytimeVoc = astro.voidOfCourseIntervals.some((v) => v.startMin < 22 * 60 && v.endMin > 7 * 60);
@@ -1752,6 +1765,7 @@ export function findBestDays(startY, startM, startD, daysCount, goalId, avoidVoc
     if (avoidRetroMercury && isMercuryRetro) continue;
 
     const ld = activeLunarDay(info);
+    const ldOrd = formatLunarDayOrdinal(ld);
     const sign = info.zodiacSignIndexAtNoon;
     const signName = ZODIAC_KA[sign];
     const waxing = info.phaseAngleDeg >= 5 && info.phaseAngleDeg <= 175;
@@ -1763,7 +1777,7 @@ export function findBestDays(startY, startM, startD, daysCount, goalId, avoidVoc
       if (hr === 'bad') continue;
       score += hr === 'good' ? 4 : 1;
       if (waxing) { score += 1; reasons.push('მზარდი მთვარე'); }
-      if (HC_GOOD_DAYS.has(ld)) reasons.push(`ხელსაყრელი ${ld}-ე დღე`);
+      if (HC_GOOD_DAYS.has(ld)) reasons.push(`ხელსაყრელი ${ldOrd} დღე`);
       if (HC_GOOD_SIGNS.has(sign)) reasons.push(`მთვარე ${signName}-ში`);
     } else if (goalId === 'garden') {
       const gr = gardenRating(info);
@@ -1773,25 +1787,25 @@ export function findBestDays(startY, startM, startD, daysCount, goalId, avoidVoc
       if (waxing) { score += 1; reasons.push('მზარდი ფაზა'); }
     } else if (goalId === 'new_start') {
       if (CRIT_DAYS.has(ld) || info.isNewMoonDay) continue;
-      if (START_DAYS.has(ld)) { score += 3; reasons.push(`ძლიერი ${ld}-ე მთვარის დღე`); }
+      if (START_DAYS.has(ld)) { score += 3; reasons.push(`ძლიერი ${ldOrd} მთვარის დღე`); }
       if (waxing) { score += 2; reasons.push('მზარდი მთვარე'); }
       if ([0, 1, 4, 9, 10].includes(sign)) { score += 1; reasons.push(signName); }
     } else if (goalId === 'travel') {
       if (CRIT_DAYS.has(ld) || info.isNewMoonDay || info.isFullMoonDay) continue;
       if (TRAVEL_SIGNS.has(sign)) { score += 3; reasons.push(`მოძრავი ნიშანი (${signName})`); }
-      if ([6, 7, 10, 12, 21, 27].includes(ld)) { score += 2; reasons.push(`${ld}-ე მთვარის დღე`); }
+      if ([6, 7, 10, 12, 21, 27].includes(ld)) { score += 2; reasons.push(`${ldOrd} მთვარის დღე`); }
     } else if (goalId === 'finance') {
       if (CRIT_DAYS.has(ld) || info.isNewMoonDay) continue;
       if (FIN_SIGNS.has(sign)) { score += 3; reasons.push(`მატერიალური ნიშანი (${signName})`); }
       if (waxing) { score += 2; reasons.push('მზარდი ფაზა'); }
-      if ([3, 8, 10, 14, 21, 24].includes(ld)) { score += 2; reasons.push(`${ld}-ე დღე`); }
+      if ([3, 8, 10, 14, 21, 24].includes(ld)) { score += 2; reasons.push(`${ldOrd} დღე`); }
     }
     if (isMercuryRetro) score -= 2;
     if (hasDaytimeVoc) score -= 1;
     if (score >= 3) {
       matches.push({
         y, m, d, dayInfo: info, score,
-        reasonKa: reasons.length ? [...new Set(reasons)].join(' • ') : `მთვარის ${ld}-ე დღე • ${signName}`,
+        reasonKa: reasons.length ? [...new Set(reasons)].join(' • ') : `მთვარის ${ldOrd} დღე • ${signName}`,
         hasDaytimeVoc, isMercuryRetro
       });
     }

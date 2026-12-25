@@ -9,14 +9,27 @@ const PDF_PT_H = 842;
 
 function wrapLines(ctx, text, maxWidth) {
   const out = [];
+  const pushBreaking = (token) => {
+    if (ctx.measureText(token).width <= maxWidth) return token;
+    let part = '';
+    for (const ch of token) {
+      if (part && ctx.measureText(part + ch).width > maxWidth) {
+        out.push(part);
+        part = ch;
+      } else {
+        part += ch;
+      }
+    }
+    return part;
+  };
   for (const para of String(text || '').split('\n')) {
     const words = para.trim().split(/\s+/).filter(Boolean);
     if (!words.length) { out.push(''); continue; }
-    let cur = words[0];
+    let cur = pushBreaking(words[0]);
     for (let i = 1; i < words.length; i++) {
       const candidate = `${cur} ${words[i]}`;
       if (ctx.measureText(candidate).width <= maxWidth) cur = candidate;
-      else { out.push(cur); cur = words[i]; }
+      else { out.push(cur); cur = pushBreaking(words[i]); }
     }
     out.push(cur);
   }
@@ -196,7 +209,11 @@ export async function generatePdfBlob(spec) {
       ctx.fillStyle = '#131B31';
       ctx.font = `bold 25px ${fontFamily}`;
       for (const ln of hLines) {
-        if (y + 34 > PAGE_H_PX - 90) y = nextPage();
+        if (y + 34 > PAGE_H_PX - 90) {
+          y = nextPage();
+          ctx.fillStyle = '#131B31';
+          ctx.font = `bold 25px ${fontFamily}`;
+        }
         ctx.fillText(ln, MARGIN_PX, y);
         y += 34;
       }
@@ -213,7 +230,11 @@ export async function generatePdfBlob(spec) {
       ctx.fillStyle = '#1E293B';
       ctx.font = `21px ${fontFamily}`;
       for (const ln of bLines) {
-        if (y + 30 > PAGE_H_PX - 90) y = nextPage();
+        if (y + 30 > PAGE_H_PX - 90) {
+          y = nextPage();
+          ctx.fillStyle = '#1E293B';
+          ctx.font = `21px ${fontFamily}`;
+        }
         ctx.fillText(ln, MARGIN_PX, y);
         y += 30;
       }

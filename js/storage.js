@@ -64,31 +64,37 @@ export function getCityOffsetHoursAt(city, year, month, day) {
 }
 
 export function getCityOffsetHoursAtDateTime(city, year, month, day, hour, minute) {
+  const offsetAtUtcMs = (ms) => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: city.zoneId,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(new Date(ms));
+    const map = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = Number(p.value);
+    }
+    const localAsUtc = Date.UTC(map.year, map.month - 1, map.day, map.hour === 24 ? 0 : map.hour, map.minute, map.second || 0);
+    return Math.round((localAsUtc - ms) / 60000) / 60;
+  };
   try {
-    const computeOff = (yVal) => {
-      const maxDay = new Date(Date.UTC(2000, month, 0)).getUTCDate();
-      const clampedDay = Math.min(day, yVal % 4 === 0 && month === 2 ? 29 : maxDay);
-      // 2-pass convergence so DST transitions are evaluated in LOCAL wall-clock time
-      const makeUtc = (ms) => {
-        const d = new Date(ms);
-        const utc = new Date(d.toLocaleString('en-US', { timeZone: 'UTC' }));
-        const loc = new Date(d.toLocaleString('en-US', { timeZone: city.zoneId }));
-        return Math.round((loc - utc) / 60000) / 60;
-      };
-      const base = new Date(Date.UTC(2000, month - 1, clampedDay, hour, minute));
-      base.setUTCFullYear(yVal);
-      const guessOff = makeUtc(base.getTime());
-      return makeUtc(base.getTime() - guessOff * 3600000);
-    };
-    return computeOff(year);
+    const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const clampedDay = Math.min(Math.max(1, day), maxDay);
+    const baseMs = Date.UTC(year, month - 1, clampedDay, hour, minute, 0);
+    const guessOff = offsetAtUtcMs(baseMs);
+    return offsetAtUtcMs(baseMs - guessOff * 3600000);
   } catch {
     try {
       const refY = Math.max(1970, Math.min(2037, year));
       const maxDay = new Date(Date.UTC(refY, month, 0)).getUTCDate();
-      const dt = new Date(Date.UTC(refY, month - 1, Math.min(day, maxDay), hour, minute));
-      const utc = new Date(dt.toLocaleString('en-US', { timeZone: 'UTC' }));
-      const loc = new Date(dt.toLocaleString('en-US', { timeZone: city.zoneId }));
-      return Math.round((loc - utc) / 60000) / 60;
+      const baseMs = Date.UTC(refY, month - 1, Math.min(Math.max(1, day), maxDay), hour, minute, 0);
+      const guessOff = offsetAtUtcMs(baseMs);
+      return offsetAtUtcMs(baseMs - guessOff * 3600000);
     } catch {
       return getCityOffsetHours(city);
     }
@@ -299,34 +305,81 @@ export const Storage = {
   },
   importBackupJson(raw) {
     const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') throw new Error('Invalid backup JSON');
+    const isoRe = /^\d{4}-\d{2}-\d{2}$/;
+    let profilesCount = 0;
+    let dreamsCount = 0;
+    let ichingCount = 0;
+    let oracleCount = 0;
+    let dayNotesCount = 0;
+
     if (obj.cityId) {
       const c = CITIES.find((x) => x.id === obj.cityId);
       if (c) this.setCity(c);
     }
-    if (Array.isArray(obj.profiles) && obj.profiles.length) {
-      localStorage.setItem(KEYS.profiles, JSON.stringify(obj.profiles.map(normProfile)));
-      this.setDefaultProfile(obj.defaultProfileId || obj.profiles[0].id);
+    if (Array.isArray(obj.profiles)) {
+      const cleanProfiles = obj.profiles
+        .filter((p) => p && p.id && p.name && isoRe.test(String(p.birthDate || '')))
+        .map(normProfile);
+      if (cleanProfiles.length) {
+        localStorage.setItem(KEYS.profiles, JSON.stringify(cleanProfiles));
+        const validDef = cleanProfiles.some((p) => p.id === obj.defaultProfileId)
+          ? obj.defaultProfileId
+          : cleanProfiles[0].id;
+        this.setDefaultProfile(validDef);
+        const chosen = cleanProfiles.find((p) => p.id === validDef) || cleanProfiles[0];
+        this.setActiveBirth({
+          birthDate: chosen.birthDate,
+          birthHour: chosen.birthHour,
+          birthMinute: chosen.birthMinute,
+          birthCityId: chosen.birthCityId
+        });
+        profilesCount = cleanProfiles.length;
+      }
     }
-    if (Array.isArray(obj.dreams) && obj.dreams.length) {
-      localStorage.setItem(KEYS.dreams, JSON.stringify(obj.dreams));
+    if (Array.isArray(obj.dreams)) {
+      const cleanDreams = obj.dreams
+        .filter((e) => e && e.id && isoRe.test(String(e.date || '')))
+        .slice(0, 100);
+      if (cleanDreams.length) {
+        localStorage.setItem(KEYS.dreams, JSON.stringify(cleanDreams));
+        dreamsCount = cleanDreams.length;
+      }
     }
-    if (Array.isArray(obj.iching) && obj.iching.length) {
-      localStorage.setItem(KEYS.iching, JSON.stringify(obj.iching));
+    if (Array.isArray(obj.iching)) {
+      const cleanIChing = obj.iching
+        .filter((r) => r && r.id && isoRe.test(String(r.date || '')) && Array.isArray(r.tosses))
+        .slice(0, 50);
+      if (cleanIChing.length) {
+        localStorage.setItem(KEYS.iching, JSON.stringify(cleanIChing));
+        ichingCount = cleanIChing.length;
+      }
     }
-    if (Array.isArray(obj.oracleHistory) && obj.oracleHistory.length) {
-      localStorage.setItem(KEYS.oracleHistory, JSON.stringify(obj.oracleHistory));
+    if (Array.isArray(obj.oracleHistory)) {
+      const cleanOracle = obj.oracleHistory
+        .filter((h) => h && h.id && isoRe.test(String(h.date || '')))
+        .slice(0, 100);
+      if (cleanOracle.length) {
+        localStorage.setItem(KEYS.oracleHistory, JSON.stringify(cleanOracle));
+        oracleCount = cleanOracle.length;
+      }
     }
-    if (Array.isArray(obj.dayNotes) && obj.dayNotes.length) {
+    if (Array.isArray(obj.dayNotes)) {
       const m = {};
-      for (const n of obj.dayNotes) if (n?.date && n?.text) m[n.date] = String(n.text).trim();
-      localStorage.setItem(KEYS.dayNotes, JSON.stringify(m));
+      for (const n of obj.dayNotes) {
+        if (n?.date && isoRe.test(String(n.date)) && n?.text && String(n.text).trim()) {
+          m[n.date] = String(n.text).trim();
+        }
+      }
+      dayNotesCount = Object.keys(m).length;
+      if (dayNotesCount) localStorage.setItem(KEYS.dayNotes, JSON.stringify(m));
     }
     return {
-      profiles: obj.profiles?.length || 0,
-      dreams: obj.dreams?.length || 0,
-      iching: obj.iching?.length || 0,
-      oracleHistory: obj.oracleHistory?.length || 0,
-      dayNotes: obj.dayNotes?.length || 0
+      profiles: profilesCount,
+      dreams: dreamsCount,
+      iching: ichingCount,
+      oracleHistory: oracleCount,
+      dayNotes: dayNotesCount
     };
   }
 };

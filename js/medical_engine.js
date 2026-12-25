@@ -222,7 +222,7 @@ function computeSnapshot(y, m, d, hour, minute, city, astro, sched) {
     const prevSched = computePlanetarySchedule(prevDt.getUTCFullYear(), prevDt.getUTCMonth() + 1, prevDt.getUTCDate(), city);
     slot = prevSched.slots.find((s) => (nowMin + 1440) >= s.startMin && (nowMin + 1440) < s.endMin) || prevSched.slots[prevSched.slots.length - 1];
   } else {
-    slot = sched.slots.find((s) => nowMin >= s.startMin && nowMin < s.endMin) || sched.slots[0];
+    slot = sched.slots.find((s) => nowMin >= s.startMin && nowMin < s.endMin) || sched.slots[sched.slots.length - 1];
   }
 
   return {

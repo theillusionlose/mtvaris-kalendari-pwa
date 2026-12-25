@@ -57,7 +57,9 @@ function fmtDeg(lon) {
   const dIn = norm360(lon) % 30;
   let d = Math.floor(dIn), mFrac = (dIn - d) * 60, m = Math.floor(mFrac), s = Math.round((mFrac - m) * 60);
   if (s >= 60) { s -= 60; m++; }
-  if (m >= 60) { m -= 60; d = Math.min(29, d + 1); }
+  if (m >= 60) {
+    if (d >= 29) { d = 29; m = 59; } else { m -= 60; d++; }
+  }
   return `${d}°${String(m).padStart(2, '0')}′`;
 }
 function fmtOrb(orb) {
@@ -519,13 +521,33 @@ export function calcCompositeChart(p1, p2, houseSystemPref = 'Placidus') {
     }
   }
   aspects.sort((a, b) => a.orbDeg - b.orbDeg);
+  const elTot = [0, 0, 0, 0];
+  const crTot = [0, 0, 0];
+  const grid = Array.from({ length: 4 }, () => [0, 0, 0]);
+  for (const p of core10) {
+    const el = p.signIndex % 4;
+    const cr = p.signIndex % 3;
+    elTot[el]++; crTot[cr]++; grid[el][cr]++;
+  }
+  const domEl = elTot.indexOf(Math.max(...elTot));
+  const domCr = crTot.indexOf(Math.max(...crTot));
+  let synthesisSignIndex = 0;
+  for (let s = 0; s < 12; s++) {
+    if (s % 4 === domEl && s % 3 === domCr) { synthesisSignIndex = s; break; }
+  }
+  const b1 = p1.birth || p1.birthDate || { y: 1990, m: 1, d: 1 };
+  const b2 = p2.birth || p2.birthDate || b1;
+  const midMs = Math.round(0.5 * (Date.UTC(b1.y, b1.m - 1, b1.d) + Date.UTC(b2.y, b2.m - 1, b2.d)));
+  const midD = new Date(midMs);
+  const midBirth = { y: midD.getUTCFullYear(), m: midD.getUTCMonth() + 1, d: midD.getUTCDate() };
   return {
-    birth: p1.birth || p1.birthDate, hour: 12, minute: 0, city: p1.city, offsetHours: 0,
+    birth: midBirth, hour: 12, minute: 0, city: p1.city, offsetHours: 0,
     houseSystem: houseSystemPref === 'Whole Sign' ? 'Whole Sign' : 'Equal (კომპოზიტი)',
     ascLonDeg: midAsc, mcLonDeg: midMc, planets, houses, aspects,
     ascSignIndex: Math.floor(midAsc / 30) % 12, ascFormatted: fmtDeg(midAsc),
     mcSignIndex: Math.floor(midMc / 30) % 12, mcFormatted: fmtDeg(midMc),
     sunSignIndex: core10[0].signIndex, moonSignIndex: core10[1].signIndex, sunLonDeg: core10[0].lonDeg,
+    grid, elementTotals: elTot, crossTotals: crTot, synthesisSignIndex, ageTemperaments: [],
     unknownTime
   };
 }
@@ -567,7 +589,11 @@ export function calcHellenisticLots(natal) {
 
 export function calcMercuryRetroshades(year, city) {
   const jStart = julianDay(year - 1, 11, 15, 0), jEnd = julianDay(year + 1, 2, 15, 0);
-  const off = getCityOffsetHoursAtDateTime(city, year, 6, 1, 12, 0);
+  const localDtAtJd = (jd) => {
+    const u = jdToLocal(jd, 0);
+    const off = getCityOffsetHoursAtDateTime(city, u.y, u.m, u.d, u.h, u.min);
+    return jdToLocal(jd, off);
+  };
   const vel = (jd) => signedDiff(natalBodyLonAt('mercury', jd + 0.1), natalBodyLonAt('mercury', jd - 0.1)) / 0.2;
   const stations = [];
   let j = jStart, pv = vel(j);
@@ -606,7 +632,7 @@ export function calcMercuryRetroshades(year, city) {
       }
       postJd += 1;
     }
-    const preDt = jdToLocal(preJd, off), srDt = jdToLocal(srJd, off), sdDt = jdToLocal(sdJd, off), postDt = jdToLocal(postJd, off);
+    const preDt = localDtAtJd(preJd), srDt = localDtAtJd(srJd), sdDt = localDtAtJd(sdJd), postDt = localDtAtJd(postJd);
     if ([preDt.y, srDt.y, sdDt.y, postDt.y].includes(year)) {
       out.push({
         preShadowStart: preDt, stationRetro: srDt, retroDegFormatted: fmtDeg(srLon), retroSignIndex: Math.floor(srLon / 30) % 12,
